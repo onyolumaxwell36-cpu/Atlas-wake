@@ -442,7 +442,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun restartListening() {
         if (isFinishing || isAtlasSpeaking ||
-            restartingListening || speechRecognizer == null
+            restartingListening
         ) {
             return
         }
@@ -452,17 +452,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         mainHandler.postDelayed({
             try {
                 if (!isFinishing && !isAtlasSpeaking) {
-                    speechRecognizer?.cancel()
-                    speechRecognizer?.startListening(
-                        createRecognitionIntent(true)
-                    )
+                    // Recreate the recognizer instead of reusing a session
+                    // that may have ended or been cancelled during TTS.
+                    setupSpeechRecognition()
                 }
             } catch (_: Exception) {
-                // Recognition will be retried below.
+                // A later recognition error can trigger another attempt.
             } finally {
                 restartingListening = false
             }
-        }, 400)
+        }, 600)
     }
 
     // ---------------------------------------------------------
