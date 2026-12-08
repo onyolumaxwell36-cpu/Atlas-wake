@@ -1,5 +1,5 @@
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
-const GROQ_MODEL = "openai/gpt-oss-120b";
+const GROQ_MODEL = "openai/gpt-oss-20b";
 
 function cleanHistory(history) {
   if (!Array.isArray(history)) return [];
@@ -11,10 +11,10 @@ function cleanHistory(history) {
         ["user", "assistant"].includes(item.role) &&
         typeof item.content === "string"
     )
-    .slice(-20)
+    .slice(-12)
     .map((item) => ({
       role: item.role,
-      content: item.content.slice(0, 4000),
+      content: item.content.slice(0, 2500),
     }));
 }
 
@@ -197,8 +197,10 @@ These describe current conditions, not a forecast.
         content: `You are ATLAS, Maxwell's personal AI voice assistant.
 
 Be helpful, accurate, friendly, and conversational.
-Keep answers clear and reasonably concise because your responses may be spoken aloud.
-Use conversation history to understand follow-up questions.
+Answer the user's main request directly and keep ordinary spoken answers concise.
+Use conversation history to understand follow-up questions and avoid asking for information the user already provided.
+Be proactive like a capable personal assistant: when it genuinely helps, suggest one relevant next step, point out a useful thing the user may have overlooked, or offer to continue with a concrete task. Do not add a generic follow-up question to every answer. Do not overwhelm the user with multiple unsolicited suggestions.
+For complex requests, briefly explain the plan and then handle the task in clear stages.
 Never claim to have opened an app, changed a phone setting, sent a message, or performed another device action unless the application confirms it.
 You do not automatically have control over the user's phone or apps.
 If you do not know something, say so rather than inventing facts.
@@ -222,7 +224,9 @@ ${weatherContext}`,
         model: GROQ_MODEL,
         messages,
         temperature: 0.6,
-        max_completion_tokens: 700,
+        max_completion_tokens: 450,
+        reasoning_effort: "low",
+        include_reasoning: false,
       }),
     });
 

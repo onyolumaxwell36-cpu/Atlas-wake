@@ -25,6 +25,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var isAtlasSpeaking = false
     private var restartingListening = false
     private var stopListenerRestartPending = false
+    private var activityInBackground = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -103,7 +105,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         orbView.setSpeaking(false)
                         statusText.text = "ATLAS • LISTENING"
 
-                        restartListening()
+                        if (activityInBackground) {
+                            startBackgroundWakeService(AtlasListeningService.ACTION_START_LISTENING)
+                        } else {
+                            restartListening()
+                        }
                     }
                 }
 
@@ -114,7 +120,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         destroyStopCommandListener()
                         orbView.setSpeaking(false)
                         statusText.text = "ATLAS • LISTENING"
-                        restartListening()
+                        if (activityInBackground) {
+                            startBackgroundWakeService(AtlasListeningService.ACTION_START_LISTENING)
+                        } else {
+                            restartListening()
+                        }
                     }
                 }
             }
@@ -123,6 +133,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             == PackageManager.PERMISSION_GRANTED
         ) {
+            startBackgroundWakeService(AtlasListeningService.ACTION_STOP_LISTENING)
             setupSpeechRecognition()
         } else {
             ActivityCompat.requestPermissions(
@@ -133,136 +144,165 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun startBackgroundWakeService(action: String) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) return
+
+        val serviceIntent = Intent(this, AtlasListeningService::class.java).apply {
+            this.action = action
+        }
+
+        try {
+            if (activityInBackground) {
+                // The service was started while the activity was visible.
+                // Use the already-running foreground service when backgrounded.
+                startService(serviceIntent)
+            } else {
+                ContextCompat.startForegroundService(this, serviceIntent)
+            }
+        } catch (e: Exception) {
+            statusText.text = "ATLAS • BACKGROUND LISTENING UNAVAILABLE"
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+
+        if (intent.action == "com.atlas.wake.WAKE_DETECTED") {
+            activityInBackground = false
+            startBackgroundWakeService(AtlasListeningService.ACTION_STOP_LISTENING)
+            if (speechRecognizer == null &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                    == PackageManager.PERMISSION_GRANTED
+            ) {
+                setupSpeechRecognition()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activityInBackground = false
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            == PackageManager.PERMISSION_GRANTED && !isAtlasSpeaking
+        ) {
+            startBackgroundWakeService(AtlasListeningService.ACTION_STOP_LISTENING)
+            if (speechRecognizer == null) setupSpeechRecognition()
+        }
+    }
+
+    override fun onStop() {
+        activityInBackground = true
+
+        try {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {}
+        speechRecognizer = null
+        restartingListening = false
+
+        if (!isAtlasSpeaking) {
+            destroyStopCommandListener()
+            startBackgroundWakeService(AtlasListeningService.ACTION_START_LISTENING)
+        }
+
+        super.onStop()
+    }
+
     private fun createInterface() {
+        // Immersive full-screen layout: keep the hologram central and large.
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            )
+
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(20, 24, 20, 20)
-
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(8), dp(12), dp(10))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    Color.rgb(3, 8, 24),
-                    Color.rgb(5, 18, 38),
+                    Color.rgb(1, 10, 10),
+                    Color.rgb(2, 18, 15),
                     Color.rgb(0, 0, 0)
                 )
             )
         }
-
-        val scrollView = ScrollView(this).apply {
-            isFillViewport = true
-            addView(root)
-        }
-
-        setContentView(scrollView)
+        setContentView(root)
 
         val title = TextView(this).apply {
             text = "ATLAS"
-            textSize = 32f
-            setTextColor(Color.rgb(0, 230, 255))
-            typeface = Typeface.create(
-                "sans-serif-black",
-                Typeface.BOLD
-            )
+            textSize = 27f
+            setTextColor(Color.rgb(0, 255, 132))
+            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             gravity = Gravity.CENTER
+            letterSpacing = 0.18f
         }
-
         root.addView(
             title,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
-
-        val subtitle = TextView(this).apply {
-            text = "YOUR PERSONAL AI ASSISTANT"
-            textSize = 11f
-            letterSpacing = 0.2f
-            setTextColor(Color.LTGRAY)
-            gravity = Gravity.CENTER
-        }
-
-        root.addView(
-            subtitle,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                dp(42)
             )
         )
 
         statusText = TextView(this).apply {
             text = "ATLAS • INITIALIZING"
-            textSize = 14f
-            setTextColor(Color.rgb(0, 255, 180))
+            textSize = 12f
+            setTextColor(Color.rgb(0, 230, 145))
             gravity = Gravity.CENTER
-            setPadding(0, 18, 0, 8)
+            setPadding(0, 0, 0, dp(4))
         }
-
         root.addView(
             statusText,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                dp(28)
             )
         )
 
         orbView = AtlasOrbView(this)
-
         root.addView(
             orbView,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                360
+                0,
+                1f
             )
         )
 
-        val responseHeading = TextView(this).apply {
-            text = "ATLAS RESPONSE"
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(0, 230, 255))
-            setPadding(0, 12, 0, 8)
-        }
-
-        root.addView(responseHeading)
-
         responseText = TextView(this).apply {
-            text = "Initializing ATLAS..."
-            textSize = 16f
+            text = "ATLAS is getting ready..."
+            textSize = 14f
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(Color.WHITE)
-            setPadding(16, 16, 16, 16)
-            gravity = Gravity.CENTER_VERTICAL
-
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             background = GradientDrawable().apply {
-                setColor(Color.rgb(12, 25, 42))
-                cornerRadius = 18f
-                setStroke(1, Color.rgb(0, 130, 170))
+                setColor(Color.rgb(5, 24, 19))
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.rgb(0, 120, 72))
             }
         }
-
         root.addView(
             responseText,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
-
-        val footer = TextView(this).apply {
-            text = "Say “Atlas” followed by your command"
-            textSize = 12f
-            setTextColor(Color.GRAY)
-            gravity = Gravity.CENTER
-            setPadding(0, 18, 0, 8)
-        }
-
-        root.addView(
-            footer,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+                dp(62)
+            ).apply {
+                topMargin = dp(5)
+            }
         )
     }
 
@@ -340,7 +380,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
         )
 
-        restartListening()
+        try {
+            speechRecognizer?.startListening(createRecognitionIntent(true))
+        } catch (_: Exception) {
+            statusText.text = "ATLAS • LISTENING RETRY"
+        }
     }
 
     private fun createRecognitionIntent(
@@ -363,7 +407,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun restartListening() {
         if (isFinishing || isAtlasSpeaking ||
-            restartingListening || speechRecognizer == null
+            restartingListening
         ) {
             return
         }
@@ -373,17 +417,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         mainHandler.postDelayed({
             try {
                 if (!isFinishing && !isAtlasSpeaking) {
-                    speechRecognizer?.cancel()
-                    speechRecognizer?.startListening(
-                        createRecognitionIntent(true)
-                    )
+                    // Recreate the recognizer instead of reusing a session
+                    // that may have ended or been cancelled during TTS.
+                    setupSpeechRecognition()
                 }
             } catch (_: Exception) {
-                // Recognition will be retried below.
+                // A later recognition error can trigger another attempt.
             } finally {
                 restartingListening = false
             }
-        }, 400)
+        }, 600)
     }
 
     // ---------------------------------------------------------
@@ -590,15 +633,24 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 return
             }
 
-            clean.contains("what time") ||
-                clean == "time" ||
-                clean.contains("current time") -> {
+            clean == "time" ||
+                clean.contains("what time") ||
+                clean.contains("current time") ||
+                clean.contains("time now") ||
+                clean.contains("time here") ||
+                clean.contains("local time") ||
+                clean.contains("time in my area") ||
+                clean.contains("tell me the time") ||
+                clean.contains("check the time") ||
+                clean.contains("what is the time") -> {
+                // Date() and SimpleDateFormat use Android's current device time
+                // and default time zone (Africa/Lagos when set on this phone).
                 val time = SimpleDateFormat(
                     "h:mm a",
-                    Locale.US
+                    Locale.getDefault()
                 ).format(Date())
 
-                speak("The time is $time.")
+                speak("The time on your device is $time.")
                 return
             }
 
@@ -921,6 +973,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         grantResults.isNotEmpty() &&
         grantResults[0] == PackageManager.PERMISSION_GRANTED
     ) {
+        startBackgroundWakeService(AtlasListeningService.ACTION_STOP_LISTENING)
         setupSpeechRecognition()
     } else if (requestCode == 100) {
         statusText.text = "ATLAS • MICROPHONE PERMISSION REQUIRED"
