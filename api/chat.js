@@ -225,7 +225,6 @@ These describe current conditions, not a forecast.
         max_completion_tokens: 900,
         reasoning_effort: "low",
         include_reasoning: false,
-        response_format: { type: "json_object" },
       }),
     });
 
