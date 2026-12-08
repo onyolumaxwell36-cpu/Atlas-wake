@@ -40,6 +40,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var statusText: TextView
     private lateinit var responseText: TextView
     private lateinit var orbView: AtlasOrbView
+    private lateinit var suggestionContainer: LinearLayout
+    private var pendingSuggestions: List<String> = emptyList()
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var stopSpeechRecognizer: SpeechRecognizer? = null
@@ -299,10 +301,23 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             responseText,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(62)
+                dp(76)
             ).apply {
                 topMargin = dp(5)
             }
+        )
+
+        suggestionContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(4), dp(2), 0)
+            visibility = View.GONE
+        }
+        root.addView(
+            suggestionContainer,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         )
     }
 
@@ -598,6 +613,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             .trim()
             .lowercase(Locale.US)
 
+        if (selectPendingSuggestion(clean)) return
+
         if (clean.isBlank()) {
             speak("Yes, I'm listening.")
             return
@@ -790,7 +807,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val history = JSONArray()
 
                 synchronized(conversation) {
-                    conversation.forEach { item ->
+                    conversation.dropLast(1).forEach { item ->
                         history.put(
                             JSONObject().apply {
                                 put("role", item.role)
@@ -854,6 +871,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "reply",
                     "I received an empty response from my server."
                 )
+                val suggestionsJson = json.optJSONArray("suggestions")
+                val suggestions = mutableListOf<String>()
+                if (suggestionsJson != null) {
+                    for (index in 0 until minOf(suggestionsJson.length(), 3)) {
+                        val suggestion = suggestionsJson.optString(index).trim()
+                        if (suggestion.isNotBlank()) suggestions.add(suggestion)
+                    }
+                }
 
                 synchronized(conversation) {
                     conversation.add(
@@ -866,6 +891,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
 
                 runOnUiThread {
+                    showSuggestions(suggestions)
                     speak(reply)
                 }
 
@@ -881,6 +907,88 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 connection?.disconnect()
             }
         }
+    }
+
+    private fun showSuggestions(suggestions: List<String>) {
+        pendingSuggestions = suggestions.take(3)
+        suggestionContainer.removeAllViews()
+        if (pendingSuggestions.isEmpty()) {
+            suggestionContainer.visibility = View.GONE
+            return
+        }
+
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+        val heading = TextView(this).apply {
+            text = "SUGGESTED NEXT ACTIONS  •  SAY A NUMBER OR TAP"
+            textSize = 9f
+            letterSpacing = 0.08f
+            setTextColor(Color.rgb(0, 220, 135))
+            setPadding(dp(4), dp(2), dp(4), dp(5))
+        }
+        suggestionContainer.addView(heading)
+
+        pendingSuggestions.forEachIndexed { index, suggestion ->
+            val option = TextView(this).apply {
+                text = "${index + 1}.  $suggestion"
+                textSize = 12f
+                maxLines = 2
+                setTextColor(Color.WHITE)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(4, 34, 25))
+                    cornerRadius = dp(10).toFloat()
+                    setStroke(dp(1), Color.rgb(0, 125, 78))
+                }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    val selected = pendingSuggestions.getOrNull(index) ?: return@setOnClickListener
+                    pendingSuggestions = emptyList()
+                    suggestionContainer.visibility = View.GONE
+                    handleCommand(selected)
+                }
+            }
+            suggestionContainer.addView(
+                option,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(4) }
+            )
+        }
+        suggestionContainer.visibility = View.VISIBLE
+    }
+
+    private fun selectPendingSuggestion(command: String): Boolean {
+        if (pendingSuggestions.isEmpty()) return false
+        val normalized = command.lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val numberWords = mapOf(
+            "one" to 0, "1" to 0, "first" to 0,
+            "two" to 1, "2" to 1, "second" to 1,
+            "three" to 2, "3" to 2, "third" to 2
+        )
+        val numberMatch = Regex("^(?:option |suggestion |number )?(one|two|three|1|2|3|first|second|third)$")
+            .matchEntire(normalized)
+        val selectedIndex = numberMatch?.groupValues?.get(1)?.let { numberWords[it] }
+        val selectedText = if (selectedIndex != null) {
+            pendingSuggestions.getOrNull(selectedIndex)
+        } else {
+            pendingSuggestions.firstOrNull { candidate ->
+                val candidateWords = candidate.lowercase(Locale.US)
+                    .split(Regex("[^a-z0-9]+"))
+                    .filter { it.length > 3 }
+                candidateWords.count { normalized.contains(it) } >= 2
+            }
+        } ?: return false
+
+        pendingSuggestions = emptyList()
+        suggestionContainer.visibility = View.GONE
+        handleCommand(selectedText)
+        return true
     }
 
     // ---------------------------------------------------------

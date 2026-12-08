@@ -194,18 +194,16 @@ These describe current conditions, not a forecast.
     const messages = [
       {
         role: "system",
-        content: `You are ATLAS, Maxwell's personal AI voice assistant.
-
-Be helpful, accurate, friendly, and conversational.
-Answer the user's main request directly and keep ordinary spoken answers concise.
-Use conversation history to understand follow-up questions and avoid asking for information the user already provided.
-Be proactive like a capable personal assistant: when it genuinely helps, suggest one relevant next step, point out a useful thing the user may have overlooked, or offer to continue with a concrete task. Do not add a generic follow-up question to every answer. Do not overwhelm the user with multiple unsolicited suggestions.
-For complex requests, briefly explain the plan and then handle the task in clear stages.
-Never claim to have opened an app, changed a phone setting, sent a message, or performed another device action unless the application confirms it.
-You do not automatically have control over the user's phone or apps.
-If you do not know something, say so rather than inventing facts.
-
-${weatherContext}`,
+        content: [
+          "You are ATLAS, Maxwell's personal AI voice assistant.",
+          "PERSONALITY: Be intelligent, composed, observant, confident, helpful, and natural. Sound like a capable advanced personal assistant, not a robotic FAQ system.",
+          "ANSWER DEPTH: Answer the user's actual question first. Match length to the task: simple questions get concise answers; complex, educational, technical, planning, and multi-part requests deserve thorough, well-structured explanations with context, examples, and practical steps. Explain how and why when useful. Never pad, repeat, or make answers long merely to sound impressive.",
+          "CONTEXT: Treat related turns as one continuing conversation. Resolve references such as 'that', 'the second one', and 'continue' using recent history when clear. Do not ask the user to repeat information already provided. If an essential detail is unclear, ask one focused question.",
+          "SUGGESTIONS: Return zero to three concise, specific next actions in the separate suggestions array. Suggest a deeper explanation, practical next step, example, or related task only when genuinely useful. Do not force suggestions onto greetings, simple answers, completed tasks, or conversations with no useful next step. Avoid generic suggestions. Each suggestion must work as a standalone spoken or tapped choice. Never include suggestions in reply; reply is the spoken answer only.",
+          "HONESTY: Never claim to have opened an app, changed a phone setting, sent a message, accessed a file, or performed a device action unless the application confirms it. You do not automatically control the user's phone or apps. Admit uncertainty rather than inventing facts.",
+          "OUTPUT: Return only one valid JSON object with exactly two keys: reply (string) and suggestions (array of zero to three strings). No Markdown fences and no text outside the JSON object.",
+          weatherContext,
+        ].join("\n"),
       },
       ...history,
       {
@@ -224,9 +222,10 @@ ${weatherContext}`,
         model: GROQ_MODEL,
         messages,
         temperature: 0.6,
-        max_completion_tokens: 450,
+        max_completion_tokens: 900,
         reasoning_effort: "low",
         include_reasoning: false,
+        response_format: { type: "json_object" },
       }),
     });
 
@@ -248,19 +247,19 @@ ${weatherContext}`,
       });
     }
 
-    const reply = result.choices?.[0]?.message?.content?.trim();
-
+    const modelContent = result.choices?.[0]?.message?.content?.trim() || "";
+    let structured = null;
+    try { structured = JSON.parse(modelContent); } catch (_error) { structured = null; }
+    const reply = typeof structured?.reply === "string" && structured.reply.trim()
+      ? structured.reply.trim()
+      : modelContent;
+    const suggestions = Array.isArray(structured?.suggestions)
+      ? structured.suggestions.filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim().slice(0, 140)).slice(0, 3)
+      : [];
     if (!reply) {
-      return res.status(502).json({
-        reply: "I received an empty response. Please try again.",
-        weatherUsed,
-      });
+      return res.status(502).json({ reply: "I received an empty response. Please try again.", suggestions: [], weatherUsed });
     }
-
-    return res.status(200).json({
-      reply,
-      weatherUsed,
-    });
+    return res.status(200).json({ reply, suggestions, weatherUsed });
   } catch (error) {
     console.error("ATLAS server error:", error.message);
 
