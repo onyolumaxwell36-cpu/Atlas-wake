@@ -203,8 +203,7 @@ These describe current conditions, not a forecast.
           "HONESTY: Never claim to have opened an app, changed a phone setting, sent a message, accessed a file, or performed a device action unless the application confirms it. You do not automatically control the user's phone or apps. Admit uncertainty rather than inventing facts.",
           "OUTPUT: Return only one valid JSON object with exactly two keys: reply (string) and suggestions (array of zero to three strings). No Markdown fences and no text outside the JSON object.",
           weatherContext,
-        ].join("\\n"),
-      },
+        ].join("\n"),
       },
       ...history,
       {
@@ -223,7 +222,7 @@ These describe current conditions, not a forecast.
         model: GROQ_MODEL,
         messages,
         temperature: 0.6,
-        max_completion_tokens: 450,
+        max_completion_tokens: 900,
         reasoning_effort: "low",
         include_reasoning: false,
         response_format: { type: "json_object" },
