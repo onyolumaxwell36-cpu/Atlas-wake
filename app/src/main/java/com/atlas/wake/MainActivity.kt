@@ -154,9 +154,31 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
 
         try {
-            ContextCompat.startForegroundService(this, serviceIntent)
+            if (activityInBackground) {
+                // The service was started while the activity was visible.
+                // Use the already-running foreground service when backgrounded.
+                startService(serviceIntent)
+            } else {
+                ContextCompat.startForegroundService(this, serviceIntent)
+            }
         } catch (e: Exception) {
             statusText.text = "ATLAS • BACKGROUND LISTENING UNAVAILABLE"
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+
+        if (intent.action == "com.atlas.wake.WAKE_DETECTED") {
+            activityInBackground = false
+            startBackgroundWakeService(AtlasListeningService.ACTION_STOP_LISTENING)
+            if (speechRecognizer == null &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                    == PackageManager.PERMISSION_GRANTED
+            ) {
+                setupSpeechRecognition()
+            }
         }
     }
 
