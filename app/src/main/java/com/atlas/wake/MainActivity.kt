@@ -964,7 +964,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (pendingSuggestions.isEmpty()) return false
         val normalized = command.lowercase(Locale.US)
             .replace(Regex("[^a-z0-9 ]"), " ")
-            .replace(Regex("\\\\s+"), " ")
+            .replace(Regex("\\s+"), " ")
             .trim()
         val numberWords = mapOf(
             "one" to 0, "1" to 0, "first" to 0,
