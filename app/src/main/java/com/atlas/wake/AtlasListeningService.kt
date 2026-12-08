@@ -13,6 +13,9 @@ import com.openwakeword.OpenWakeWord
 class AtlasListeningService : Service() {
 
     companion object {
+        const val ACTION_START_LISTENING = "com.atlas.wake.action.START_LISTENING"
+        const val ACTION_STOP_LISTENING = "com.atlas.wake.action.STOP_LISTENING"
+
         private const val CHANNEL_ID = "atlas_listening_channel"
         private const val NOTIFICATION_ID = 1001
         private const val TAG = "ATLAS_WAKE"
@@ -32,14 +35,19 @@ class AtlasListeningService : Service() {
         startId: Int
     ): Int {
         val notification = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("ATLAS is ready")
-            .setContentText("Waiting for the wake phrase.")
+            .setContentTitle("ATLAS background listening")
+            .setContentText("Background wake-word service is ready.")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .build()
 
         startForeground(NOTIFICATION_ID, notification)
-        startWakeWordDetection()
+
+        when (intent?.action) {
+            ACTION_START_LISTENING -> startWakeWordDetection()
+            ACTION_STOP_LISTENING -> stopWakeWordDetection()
+            else -> stopWakeWordDetection()
+        }
 
         return START_STICKY
     }
@@ -60,10 +68,7 @@ class AtlasListeningService : Service() {
                     wakeDetected = true
 
                     Log.d(TAG, "Wake phrase detected.")
-
-                    detector?.stop()
-                    detector?.release()
-                    detector = null
+                    stopWakeWordDetection()
 
                     val launchIntent =
                         Intent(this, MainActivity::class.java).apply {
@@ -78,10 +83,22 @@ class AtlasListeningService : Service() {
                 }
             }
 
-            Log.d(TAG, "Wake-word detector started.")
+            Log.d(TAG, "Background wake-word detection started.")
 
         } catch (e: Exception) {
             Log.e(TAG, "Could not start wake-word detector.", e)
+            stopWakeWordDetection()
+        }
+    }
+
+    private fun stopWakeWordDetection() {
+        try {
+            detector?.stop()
+            detector?.release()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error while stopping wake-word detector.", e)
+        } finally {
+            detector = null
         }
     }
 
@@ -99,9 +116,7 @@ class AtlasListeningService : Service() {
     }
 
     override fun onDestroy() {
-        detector?.stop()
-        detector?.release()
-        detector = null
+        stopWakeWordDetection()
         super.onDestroy()
     }
 
