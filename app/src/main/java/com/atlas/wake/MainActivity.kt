@@ -213,135 +213,96 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun createInterface() {
+        // Immersive full-screen layout: keep the hologram central and large.
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            )
+
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(20, 24, 20, 20)
-
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(8), dp(12), dp(10))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    Color.rgb(3, 8, 24),
-                    Color.rgb(5, 18, 38),
+                    Color.rgb(1, 10, 10),
+                    Color.rgb(2, 18, 15),
                     Color.rgb(0, 0, 0)
                 )
             )
         }
-
-        val scrollView = ScrollView(this).apply {
-            isFillViewport = true
-            addView(root)
-        }
-
-        setContentView(scrollView)
+        setContentView(root)
 
         val title = TextView(this).apply {
             text = "ATLAS"
-            textSize = 32f
+            textSize = 27f
             setTextColor(Color.rgb(0, 255, 132))
-            typeface = Typeface.create(
-                "sans-serif-black",
-                Typeface.BOLD
-            )
+            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             gravity = Gravity.CENTER
+            letterSpacing = 0.18f
         }
-
         root.addView(
             title,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
-
-        val subtitle = TextView(this).apply {
-            text = "YOUR PERSONAL AI ASSISTANT"
-            textSize = 11f
-            letterSpacing = 0.2f
-            setTextColor(Color.LTGRAY)
-            gravity = Gravity.CENTER
-        }
-
-        root.addView(
-            subtitle,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                dp(42)
             )
         )
 
         statusText = TextView(this).apply {
             text = "ATLAS • INITIALIZING"
-            textSize = 14f
-            setTextColor(Color.rgb(0, 255, 180))
+            textSize = 12f
+            setTextColor(Color.rgb(0, 230, 145))
             gravity = Gravity.CENTER
-            setPadding(0, 18, 0, 8)
+            setPadding(0, 0, 0, dp(4))
         }
-
         root.addView(
             statusText,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                dp(28)
             )
         )
 
         orbView = AtlasOrbView(this)
-
         root.addView(
             orbView,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                360
+                0,
+                1f
             )
         )
 
-        val responseHeading = TextView(this).apply {
-            text = "ATLAS RESPONSE"
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(0, 230, 255))
-            setPadding(0, 12, 0, 8)
-        }
-
-        root.addView(responseHeading)
-
         responseText = TextView(this).apply {
-            text = "Initializing ATLAS..."
-            textSize = 16f
+            text = "ATLAS is getting ready..."
+            textSize = 14f
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(Color.WHITE)
-            setPadding(16, 16, 16, 16)
-            gravity = Gravity.CENTER_VERTICAL
-
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             background = GradientDrawable().apply {
-                setColor(Color.rgb(12, 25, 42))
-                cornerRadius = 18f
-                setStroke(1, Color.rgb(0, 130, 170))
+                setColor(Color.rgb(5, 24, 19))
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.rgb(0, 120, 72))
             }
         }
-
         root.addView(
             responseText,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
-
-        val footer = TextView(this).apply {
-            text = "Say “Atlas” followed by your command"
-            textSize = 12f
-            setTextColor(Color.GRAY)
-            gravity = Gravity.CENTER
-            setPadding(0, 18, 0, 8)
-        }
-
-        root.addView(
-            footer,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+                dp(62)
+            ).apply {
+                topMargin = dp(5)
+            }
         )
     }
 
