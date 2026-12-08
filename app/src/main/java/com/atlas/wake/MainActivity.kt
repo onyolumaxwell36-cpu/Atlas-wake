@@ -39,7 +39,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private lateinit var statusText: TextView
     private lateinit var responseText: TextView
+    private lateinit var activityText: TextView
     private lateinit var orbView: AtlasOrbView
+    private val activityEntries = mutableListOf<String>()
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var stopSpeechRecognizer: SpeechRecognizer? = null
@@ -85,6 +87,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     runOnUiThread {
         isAtlasSpeaking = true
         statusText.text = "ATLAS • SPEAKING"
+        showActivity("SPEAKING RESPONSE")
         orbView.setSpeaking(true)
 
         // Start listening for Stop while ATLAS speaks.
@@ -104,6 +107,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
                         orbView.setSpeaking(false)
                         statusText.text = "ATLAS • LISTENING"
+                        showActivity("RESPONSE COMPLETE • READY FOR NEXT COMMAND")
 
                         if (activityInBackground) {
                             startBackgroundWakeService(AtlasListeningService.ACTION_START_LISTENING)
@@ -295,6 +299,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 setStroke(dp(1), Color.rgb(0, 120, 72))
             }
         }
+        activityText = TextView(this).apply {
+            text = "> SYSTEM READY\n> ACTIVITY FEED INITIALIZED"
+            textSize = 10f
+            setTextColor(Color.rgb(0, 220, 125))
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            maxLines = 3
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(3, 18, 15))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.rgb(0, 85, 55))
+            }
+        }
+        root.addView(
+            activityText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(66)
+            ).apply { topMargin = dp(5) }
+        )
+
         root.addView(
             responseText,
             LinearLayout.LayoutParams(
@@ -304,6 +330,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 topMargin = dp(5)
             }
         )
+    }
+
+    private fun showActivity(message: String) {
+        runOnUiThread {
+            val timestamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                .format(Date())
+            activityEntries.add("> $timestamp  $message")
+            while (activityEntries.size > 3) activityEntries.removeAt(0)
+            activityText.text = activityEntries.joinToString("\n")
+        }
     }
 
     // ---------------------------------------------------------
@@ -326,12 +362,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     if (!isAtlasSpeaking) {
                         statusText.text = "ATLAS • LISTENING"
+                        showActivity("MICROPHONE READY • LISTENING")
                     }
                 }
 
                 override fun onBeginningOfSpeech() {
                     if (!isAtlasSpeaking) {
                         statusText.text = "ATLAS • HEARING YOU"
+                        showActivity("VOICE INPUT DETECTED")
                     }
                 }
 
@@ -342,6 +380,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 override fun onEndOfSpeech() {
                     if (!isAtlasSpeaking) {
                         statusText.text = "ATLAS • PROCESSING"
+                        showActivity("VOICE CAPTURE COMPLETE • DECODING COMMAND")
                     }
                 }
 
@@ -589,6 +628,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     // ---------------------------------------------------------
 
     private fun handleCommand(originalCommand: String) {
+        showActivity("COMMAND RECEIVED • ROUTING REQUEST")
         val command = originalCommand.trim()
         val clean = command
             .replace(
@@ -751,6 +791,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         runOnUiThread {
             statusText.text = "ATLAS • THINKING"
             responseText.text = "Processing your request..."
+            showActivity("CONNECTING TO ATLAS AI SERVICE")
         }
 
         synchronized(conversation) {
@@ -812,6 +853,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         )
                     )
                 }
+                showActivity("REQUEST SENT • AI SERVICE PROCESSING")
 
                 val responseCode = connection.responseCode
 
@@ -854,6 +896,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "reply",
                     "I received an empty response from my server."
                 )
+                showActivity("RESPONSE RECEIVED • PREPARING OUTPUT")
 
                 synchronized(conversation) {
                     conversation.add(
@@ -890,6 +933,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun speak(message: String) {
     runOnUiThread {
         responseText.text = message
+        showActivity("VOICE OUTPUT QUEUED")
 
         if (!ttsReady) {
             statusText.text = "ATLAS • VOICE NOT READY"
