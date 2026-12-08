@@ -419,7 +419,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
         )
 
-        restartListening()
+        try {
+            speechRecognizer?.startListening(createRecognitionIntent(true))
+        } catch (_: Exception) {
+            statusText.text = "ATLAS • LISTENING RETRY"
+        }
     }
 
     private fun createRecognitionIntent(
