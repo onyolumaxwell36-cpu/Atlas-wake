@@ -238,7 +238,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val title = TextView(this).apply {
             text = "ATLAS"
             textSize = 32f
-            setTextColor(Color.rgb(0, 230, 255))
+            setTextColor(Color.rgb(0, 255, 132))
             typeface = Typeface.create(
                 "sans-serif-black",
                 Typeface.BOLD
@@ -672,15 +672,24 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 return
             }
 
-            clean.contains("what time") ||
-                clean == "time" ||
-                clean.contains("current time") -> {
+            clean == "time" ||
+                clean.contains("what time") ||
+                clean.contains("current time") ||
+                clean.contains("time now") ||
+                clean.contains("time here") ||
+                clean.contains("local time") ||
+                clean.contains("time in my area") ||
+                clean.contains("tell me the time") ||
+                clean.contains("check the time") ||
+                clean.contains("what is the time") -> {
+                // Date() and SimpleDateFormat use Android's current device time
+                // and default time zone (Africa/Lagos when set on this phone).
                 val time = SimpleDateFormat(
                     "h:mm a",
-                    Locale.US
+                    Locale.getDefault()
                 ).format(Date())
 
-                speak("The time is $time.")
+                speak("The time on your device is $time.")
                 return
             }
 
