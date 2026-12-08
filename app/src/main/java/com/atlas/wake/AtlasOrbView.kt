@@ -85,7 +85,7 @@ class AtlasOrbView(context: Context) : View(context) {
 
         val cx = width / 2f
         val cy = height / 2f
-        val radius = minOf(width, height) * 0.34f
+        val radius = minOf(width, height) * 0.43f
         if (radius <= 0f) return
 
         val energy = if (speaking) 1f else 0.58f
