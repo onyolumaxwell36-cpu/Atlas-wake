@@ -25,6 +25,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var isAtlasSpeaking = false
     private var restartingListening = false
     private var stopListenerRestartPending = false
+    private var activityInBackground = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -103,7 +105,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         orbView.setSpeaking(false)
                         statusText.text = "ATLAS • LISTENING"
 
-                        restartListening()
+                        if (activityInBackground) {
+                            startBackgroundWakeService(AtlasListeningService.ACTION_START_LISTENING)
+                        } else {
+                            restartListening()
+                        }
                     }
                 }
 
@@ -114,7 +120,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         destroyStopCommandListener()
                         orbView.setSpeaking(false)
                         statusText.text = "ATLAS • LISTENING"
-                        restartListening()
+                        if (activityInBackground) {
+                            startBackgroundWakeService(AtlasListeningService.ACTION_START_LISTENING)
+                        } else {
+                            restartListening()
+                        }
                     }
                 }
             }
@@ -123,6 +133,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             == PackageManager.PERMISSION_GRANTED
         ) {
+            startBackgroundWakeService(AtlasListeningService.ACTION_STOP_LISTENING)
             setupSpeechRecognition()
         } else {
             ActivityCompat.requestPermissions(
@@ -131,6 +142,74 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 100
             )
         }
+    }
+
+    private fun startBackgroundWakeService(action: String) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) return
+
+        val serviceIntent = Intent(this, AtlasListeningService::class.java).apply {
+            this.action = action
+        }
+
+        try {
+            if (activityInBackground) {
+                // The service was started while the activity was visible.
+                // Use the already-running foreground service when backgrounded.
+                startService(serviceIntent)
+            } else {
+                ContextCompat.startForegroundService(this, serviceIntent)
+            }
+        } catch (e: Exception) {
+            statusText.text = "ATLAS • BACKGROUND LISTENING UNAVAILABLE"
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+
+        if (intent.action == "com.atlas.wake.WAKE_DETECTED") {
+            activityInBackground = false
+            startBackgroundWakeService(AtlasListeningService.ACTION_STOP_LISTENING)
+            if (speechRecognizer == null &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                    == PackageManager.PERMISSION_GRANTED
+            ) {
+                setupSpeechRecognition()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activityInBackground = false
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            == PackageManager.PERMISSION_GRANTED && !isAtlasSpeaking
+        ) {
+            startBackgroundWakeService(AtlasListeningService.ACTION_STOP_LISTENING)
+            if (speechRecognizer == null) setupSpeechRecognition()
+        }
+    }
+
+    override fun onStop() {
+        activityInBackground = true
+
+        try {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {}
+        speechRecognizer = null
+        restartingListening = false
+
+        if (!isAtlasSpeaking) {
+            destroyStopCommandListener()
+            startBackgroundWakeService(AtlasListeningService.ACTION_START_LISTENING)
+        }
+
+        super.onStop()
     }
 
     private fun createInterface() {
@@ -921,6 +1000,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         grantResults.isNotEmpty() &&
         grantResults[0] == PackageManager.PERMISSION_GRANTED
     ) {
+        startBackgroundWakeService(AtlasListeningService.ACTION_STOP_LISTENING)
         setupSpeechRecognition()
     } else if (requestCode == 100) {
         statusText.text = "ATLAS • MICROPHONE PERMISSION REQUIRED"
