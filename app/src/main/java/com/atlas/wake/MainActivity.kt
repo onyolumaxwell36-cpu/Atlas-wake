@@ -757,9 +757,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             ?.trim()
                             .orEmpty()
 
-                        if (heard.isNotBlank()) {
-                            if (isStopCommand(heard)) stopAtlasSpeaking() else interruptSpeechAndHandle(heard)
+                        if (isStopCommand(heard)) {
+                            stopAtlasSpeaking()
+                        } else if (isAddressedCommand(heard)) {
+                            interruptSpeechAndHandle(heard)
                         } else {
+                            // Ignore recognition of ATLAS's own spoken audio. Only
+                            // interrupt for a direct wake-name address or stop phrase.
                             scheduleStopListenerRestart()
                         }
                     }
@@ -817,6 +821,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         normalized == "be quiet" ||
         normalized == "atlas be quiet" ||
         normalized == "hey atlas be quiet"
+    }
+
+    private fun isAddressedCommand(heard: String): Boolean {
+        val normalized = heard.lowercase(Locale.US)
+            .replace(Regex("[^a-z ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return normalized.startsWith("atlas ") || normalized == "atlas" ||
+            normalized.startsWith("hey atlas ") || normalized == "hey atlas"
     }
 
     private fun scheduleStopListenerRestart() {
