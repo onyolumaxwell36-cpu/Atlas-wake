@@ -316,10 +316,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private val conversation = mutableListOf<ChatMessage>()
 
-    // Use the feature-branch deployment so the installed app receives the
-    // visual-intelligence backend that is being developed with this APK.
+    // Keep chat on Production: the Groq secret is configured there.
+    // Explicit visual requests are handled locally as a reliable fallback.
     private val atlasApiUrl =
-        "https://atlas-wake-git-feature-atlas-dynamic-interface-atlas-172e.vercel.app/api/chat"
+        "https://atlas-wake.vercel.app/api/chat"
 
     data class ChatMessage(
         val role: String,
@@ -1129,6 +1129,116 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    /**
+     * Builds a safe, useful visual locally when the AI response has no
+     * structured visual payload. This keeps explicit display requests from
+     * degrading into speech-only answers.
+     */
+    private fun createFallbackVisual(command: String): JSONObject? {
+        val text = command.lowercase(Locale.ROOT)
+        val wantsVisual = listOf("show", "display", "draw", "diagram", "visualize",
+            "illustrate", "chart", "graph", "table", "flowchart", "mind map",
+            "mindmap", "checklist", "timeline").any { text.contains(it) }
+        if (!wantsVisual) return null
+
+        val topic = command
+            .replace(Regex("(?i)\\b(please|can you|could you|show me|show|display|draw|make|create|give me|a|an|the|diagram|chart|graph|table|flowchart|mind map|mindmap|visualize|illustrate)\\b"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+            .take(70).ifBlank { "Topic overview" }
+
+        val payload = JSONObject().put("mode", "workspace")
+            .put("title", topic.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() })
+            .put("subtitle", "Concept illustration • Tap a node to explore")
+
+        fun nodes(vararg values: Pair<String, String>) {
+            payload.put("type", "diagram")
+            payload.put("nodes", JSONArray().apply {
+                values.forEach { (label, description) ->
+                    put(JSONObject().put("label", label).put("description", description))
+                }
+            })
+        }
+
+        when {
+            text.contains("water cycle") -> nodes(
+                "Evaporation" to "Heat from the Sun changes liquid water into water vapour.",
+                "Condensation" to "Water vapour cools and forms tiny droplets in clouds.",
+                "Precipitation" to "Water falls from clouds as rain, snow or hail.",
+                "Collection" to "Water gathers in rivers, lakes and oceans, and the cycle continues."
+            )
+            text.contains("photosynthesis") -> nodes(
+                "Sunlight" to "Leaves capture light energy.",
+                "Water" to "Roots absorb water from the soil.",
+                "Carbon dioxide" to "Leaves take in carbon dioxide from the air.",
+                "Glucose and oxygen" to "The plant makes glucose and releases oxygen."
+            )
+            text.contains("plant cell") -> nodes(
+                "Cell wall" to "Supports and protects the plant cell.",
+                "Cell membrane" to "Controls what enters and leaves the cell.",
+                "Cytoplasm" to "Where many cell activities take place.",
+                "Nucleus" to "Contains genetic information and directs cell activities.",
+                "Chloroplast" to "Contains chlorophyll and captures light for photosynthesis.",
+                "Vacuole" to "Stores cell sap and helps maintain cell firmness."
+            )
+            text.contains("solar system") -> nodes(
+                "Sun" to "The star at the centre of our solar system.",
+                "Inner planets" to "Mercury, Venus, Earth and Mars.",
+                "Asteroid belt" to "A region containing many rocky bodies.",
+                "Outer planets" to "Jupiter, Saturn, Uranus and Neptune."
+            )
+            text.contains("food chain") -> nodes(
+                "Sun" to "The main energy source for most food chains.",
+                "Producer" to "A plant makes its own food using sunlight.",
+                "Primary consumer" to "An herbivore eats the producer.",
+                "Secondary consumer" to "A predator eats the primary consumer.",
+                "Decomposers" to "Organisms break down remains and recycle nutrients."
+            )
+            text.contains("heart") -> nodes(
+                "Body tissues" to "Blood returning from the body enters the right side of the heart.",
+                "Right side" to "Pumps blood to the lungs.",
+                "Lungs" to "Blood releases carbon dioxide and receives oxygen.",
+                "Left side" to "Pumps oxygen-rich blood around the body."
+            )
+            text.contains("computer") -> nodes(
+                "Input" to "Keyboard, mouse or another device sends data into the computer.",
+                "Processing" to "The CPU follows instructions and processes data.",
+                "Storage" to "Memory and drives hold data and instructions.",
+                "Output" to "The screen, speakers or printer present results."
+            )
+            text.contains("life cycle") || text.contains("butterfly") -> nodes(
+                "Egg" to "The life cycle begins as an egg.",
+                "Larva" to "The young organism grows and feeds.",
+                "Pupa" to "The organism changes during a protected stage.",
+                "Adult" to "The adult emerges and can reproduce."
+            )
+            text.contains("chart") || text.contains("graph") -> {
+                payload.put("type", "cards")
+                payload.put("title", "A chart needs data")
+                payload.put("subtitle", "No numbers were supplied, so ATLAS has not invented a dataset.")
+                payload.put("items", JSONArray()
+                    .put(JSONObject().put("title", "Add categories").put("description", "Provide the names for the horizontal axis."))
+                    .put(JSONObject().put("title", "Add values").put("description", "Provide a number for each category."))
+                    .put(JSONObject().put("title", "Choose a chart").put("description", "ATLAS can then plot and compare your real values.")))
+            }
+            text.contains("table") || text.contains("compare") -> {
+                payload.put("type", "cards")
+                payload.put("title", "Comparison workspace")
+                payload.put("subtitle", "Tell ATLAS the items or facts to compare, and it can organize them without inventing details.")
+                payload.put("items", JSONArray()
+                    .put(JSONObject().put("title", "First item").put("description", "The first subject you want compared."))
+                    .put(JSONObject().put("title", "Second item").put("description", "The second subject you want compared."))
+                    .put(JSONObject().put("title", "Comparison points").put("description", "The features or measurements to compare.")))
+            }
+            else -> nodes(
+                topic.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() } to "The main subject being explored.",
+                "Key parts" to "Identify the important components, features or stages of this subject.",
+                "How they connect" to "Show how the components relate and influence one another.",
+                "Outcome or purpose" to "Summarize what the system does or why the topic matters."
+            )
+        }
+        return payload
+    }
+
     private fun searchGoogle(query: String) {
         val url = "https://www.google.com/search?q=" +
             Uri.encode(query)
@@ -1262,6 +1372,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "I received an empty response from my server."
                 )
                 val visualPayload = json.optJSONObject("visual")
+                    ?: createFallbackVisual(message)
                 val suggestionsJson = json.optJSONArray("suggestions")
                 val suggestions = mutableListOf<String>()
                 if (suggestionsJson != null) {
