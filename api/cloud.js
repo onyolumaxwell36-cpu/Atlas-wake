@@ -33,10 +33,10 @@ export default async function handler(req, res) {
     const body = req.body || {};
     if (body.action === "save_profile") {
       const ownerTitle = typeof body.ownerTitle === "string" ? body.ownerTitle.trim().slice(0, 32) : "";
-      const response = await supabase("/rest/v1/profiles?on_conflict=id", token, {
-        method: "POST",
-        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: JSON.stringify({ id: user.id, owner_title: ownerTitle }),
+      const response = await supabase(`/rest/v1/profiles?id=eq.${encodeURIComponent(user.id)}`, token, {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ owner_title: ownerTitle }),
       });
       if (!response.ok) {
         const message = await response.text();
