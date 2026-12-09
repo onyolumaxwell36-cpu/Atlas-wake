@@ -2,10 +2,15 @@
 package com.atlas.wake
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -13,6 +18,7 @@ import android.os.BatteryManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -22,6 +28,8 @@ import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -30,6 +38,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -52,6 +61,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
     private var ownerTitle: String = ""
     private var ownerSetupDialogVisible = false
+
+    private var visionDialog: AlertDialog? = null
+    private var visionStatusText: TextView? = null
+    private var visionResultText: TextView? = null
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var stopSpeechRecognizer: SpeechRecognizer? = null
@@ -281,6 +294,30 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(28)
             )
+        )
+
+        val visionButton = TextView(this).apply {
+            text = "◈  OPEN VISION MODE  •  ANALYZE IMAGE"
+            textSize = 11f
+            letterSpacing = 0.06f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(0, 255, 160))
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(3, 30, 22))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.rgb(0, 170, 105))
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { launchVisionPicker() }
+        }
+        root.addView(
+            visionButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(42)
+            ).apply { topMargin = dp(4); bottomMargin = dp(4) }
         )
 
         orbView = AtlasOrbView(this)
@@ -931,6 +968,386 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+
+    // ---------------------------------------------------------
+    // ATLAS VISION MODE
+    // ---------------------------------------------------------
+
+    private fun launchVisionPicker() {
+        try {
+            speechRecognizer?.cancel()
+            statusText.text = "ATLAS • OPENING IMAGE LIBRARY"
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "image/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+            startActivityForResult(
+                Intent.createChooser(intent, "Choose an image for ATLAS Vision"),
+                2201
+            )
+        } catch (_: Exception) {
+            statusText.text = "ATLAS • IMAGE PICKER UNAVAILABLE"
+            restartListening()
+        }
+    }
+
+    @Deprecated("Deprecated by Android")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 2201) return
+
+        activityInBackground = false
+        startBackgroundWakeService(AtlasListeningService.ACTION_STOP_LISTENING)
+        if (speechRecognizer == null &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) {
+            setupSpeechRecognition()
+        }
+
+        val imageUri = if (resultCode == RESULT_OK) data?.data else null
+        if (imageUri == null) {
+            statusText.text = "ATLAS • LISTENING"
+            restartListening()
+            return
+        }
+
+        statusText.text = "ATLAS • LOADING IMAGE"
+        responseText.text = "Preparing image for visual analysis..."
+
+        thread {
+            try {
+                val prepared = prepareVisionImage(imageUri)
+                runOnUiThread {
+                    showVisionPreview(prepared.first, prepared.second)
+                    statusText.text = "ATLAS • IMAGE READY"
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    statusText.text = "ATLAS • IMAGE ERROR"
+                    responseText.text = "I couldn't open that image. Please choose another picture."
+                    restartListening()
+                }
+            }
+        }
+    }
+
+    private fun prepareVisionImage(uri: Uri): Pair<Bitmap, String> {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri).use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            throw IllegalArgumentException("Unsupported image")
+        }
+
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > 1600 ||
+            bounds.outHeight / sampleSize > 1600
+        ) {
+            sampleSize *= 2
+        }
+
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = contentResolver.openInputStream(uri).use { stream ->
+            BitmapFactory.decodeStream(stream, null, options)
+        } ?: throw IllegalArgumentException("Image decoding failed")
+
+        val longestSide = maxOf(decoded.width, decoded.height)
+        val bitmap = if (longestSide > 1280) {
+            val scale = 1280f / longestSide.toFloat()
+            Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).toInt().coerceAtLeast(1),
+                (decoded.height * scale).toInt().coerceAtLeast(1),
+                true
+            ).also { if (it !== decoded) decoded.recycle() }
+        } else {
+            decoded
+        }
+
+        var jpegBytes = ByteArray(0)
+        for (quality in listOf(82, 72, 62, 52, 42)) {
+            val output = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)
+            jpegBytes = output.toByteArray()
+            if (jpegBytes.size <= 1_500_000) break
+        }
+        if (jpegBytes.isEmpty() || jpegBytes.size > 1_800_000) {
+            bitmap.recycle()
+            throw IllegalArgumentException("Image is too large to send")
+        }
+
+        val encoded = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        return Pair(bitmap, "data:image/jpeg;base64,$encoded")
+    }
+
+    private fun showVisionPreview(bitmap: Bitmap, imageData: String) {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(12))
+            setBackgroundColor(Color.rgb(2, 14, 12))
+        }
+
+        val heading = TextView(this).apply {
+            text = "ATLAS  /  VISION SYSTEM"
+            textSize = 17f
+            letterSpacing = 0.1f
+            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+            setTextColor(Color.rgb(0, 255, 150))
+            gravity = Gravity.CENTER
+        }
+        content.addView(heading)
+
+        val subheading = TextView(this).apply {
+            text = "VISUAL INPUT ACQUIRED"
+            textSize = 10f
+            letterSpacing = 0.12f
+            setTextColor(Color.rgb(100, 220, 175))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, dp(12))
+        }
+        content.addView(subheading)
+
+        val imageFrame = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(0, 25, 19))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.rgb(0, 210, 125))
+            }
+        }
+        val preview = ImageView(this).apply {
+            setImageBitmap(bitmap)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Selected image for ATLAS visual analysis"
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+        }
+        imageFrame.addView(
+            preview,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        imageFrame.addView(
+            VisionScanOverlay(this),
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        content.addView(
+            imageFrame,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(220)
+            )
+        )
+
+        val status = TextView(this).apply {
+            text = "IMAGE RECEIVED  •  READY FOR ANALYSIS"
+            textSize = 10f
+            letterSpacing = 0.04f
+            setTextColor(Color.rgb(0, 235, 145))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(8))
+        }
+        visionStatusText = status
+        content.addView(status)
+
+        val promptInput = EditText(this).apply {
+            hint = "What would you like ATLAS to examine? (optional)"
+            setHintTextColor(Color.rgb(125, 155, 145))
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            minLines = 2
+            maxLines = 3
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(5, 28, 22))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.rgb(0, 105, 70))
+            }
+        }
+        content.addView(
+            promptInput,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(5) }
+        )
+
+        val result = TextView(this).apply {
+            text = "ATLAS is standing by."
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setPadding(dp(4), dp(10), dp(4), dp(4))
+        }
+        visionResultText = result
+        content.addView(
+            result,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        val analyzeButton = TextView(this).apply {
+            text = "◈  ANALYZE IMAGE"
+            textSize = 12f
+            letterSpacing = 0.08f
+            gravity = Gravity.CENTER
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(Color.BLACK)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(0, 235, 135))
+                cornerRadius = dp(12).toFloat()
+            }
+            setPadding(dp(12), dp(13), dp(12), dp(13))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                analyzeImage(
+                    imageData,
+                    promptInput.text.toString().trim(),
+                    status,
+                    result,
+                    this
+                )
+            }
+        }
+        content.addView(
+            analyzeButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        )
+
+        visionDialog = AlertDialog.Builder(this)
+            .setView(content)
+            .setNegativeButton("CLOSE", null)
+            .create()
+        visionDialog?.setOnDismissListener {
+            visionStatusText = null
+            visionResultText = null
+            visionDialog = null
+            restartListening()
+        }
+        visionDialog?.show()
+    }
+
+    private fun analyzeImage(
+        imageData: String,
+        userPrompt: String,
+        status: TextView,
+        resultView: TextView,
+        actionView: TextView
+    ) {
+        val prompt = userPrompt.ifBlank {
+            "Carefully analyze this image. Describe what is clearly visible, identify relevant objects and details, and explain anything useful. Do not guess details that cannot be confirmed from the image."
+        }
+
+        status.text = "SCANNING IMAGE  •  SENDING TO ATLAS VISION"
+        resultView.text = "Examining visual details..."
+        actionView.text = "ANALYZING..."
+        actionView.isEnabled = false
+        actionView.alpha = 0.65f
+        statusText.text = "ATLAS • VISION ANALYSIS ACTIVE"
+
+        thread {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(atlasApiUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 20000
+                    readTimeout = 60000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Accept", "application/json")
+                }
+
+                val requestBody = JSONObject().apply {
+                    put("message", prompt)
+                    put("imageData", imageData)
+                    put("ownerTitle", ownerTitle)
+                }
+
+                connection.outputStream.use { output ->
+                    output.write(requestBody.toString().toByteArray(Charsets.UTF_8))
+                }
+
+                val responseCode = connection.responseCode
+                val responseBody = (if (responseCode in 200..299) {
+                    connection.inputStream
+                } else {
+                    connection.errorStream
+                })?.bufferedReader()?.use { it.readText() }.orEmpty()
+
+                val json = JSONObject(responseBody.ifBlank { "{}" })
+                if (responseCode !in 200..299) {
+                    val error = json.optString(
+                        "reply",
+                        "ATLAS could not analyze this image. Please try again."
+                    )
+                    runOnUiThread {
+                        status.text = "VISION ANALYSIS FAILED"
+                        resultView.text = error
+                        actionView.text = "TRY AGAIN"
+                        actionView.isEnabled = true
+                        actionView.alpha = 1f
+                        statusText.text = "ATLAS • VISION ERROR"
+                    }
+                    return@thread
+                }
+
+                val reply = json.optString(
+                    "reply",
+                    "I received the image, but I couldn't produce an analysis."
+                )
+                val suggestionsJson = json.optJSONArray("suggestions")
+                val suggestions = mutableListOf<String>()
+                if (suggestionsJson != null) {
+                    for (index in 0 until minOf(suggestionsJson.length(), 3)) {
+                        val item = suggestionsJson.optString(index).trim()
+                        if (item.isNotBlank()) suggestions.add(item)
+                    }
+                }
+
+                synchronized(conversation) {
+                    conversation.add(ChatMessage("user", "[Image analysis] $prompt"))
+                    conversation.add(ChatMessage("assistant", reply))
+                    while (conversation.size > 20) conversation.removeAt(0)
+                }
+
+                runOnUiThread {
+                    status.text = "VISION ANALYSIS COMPLETE"
+                    resultView.text = reply
+                    actionView.text = "ANALYSIS COMPLETE"
+                    actionView.isEnabled = false
+                    showSuggestions(suggestions)
+                    speak(reply)
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    status.text = "VISION CONNECTION ERROR"
+                    resultView.text = "I couldn't connect to the vision service. Check your internet connection and try again."
+                    actionView.text = "TRY AGAIN"
+                    actionView.isEnabled = true
+                    actionView.alpha = 1f
+                    statusText.text = "ATLAS • CONNECTION ERROR"
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }
+    }
+
     private fun showSuggestions(suggestions: List<String>) {
         pendingSuggestions = suggestions.take(3)
         suggestionContainer.removeAllViews()
@@ -1197,5 +1614,70 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
 
         super.onDestroy()
+    }
+}
+
+
+/**
+ * A lightweight HUD overlay for the selected image. The moving scan line is
+ * an interface animation; the actual image analysis is performed by the server.
+ */
+private class VisionScanOverlay(context: android.content.Context) : View(context) {
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(210, 0, 255, 145)
+        strokeWidth = 2.5f
+    }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(45, 0, 255, 145)
+        style = Paint.Style.FILL
+    }
+    private val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(230, 0, 255, 160)
+        strokeWidth = 3f
+        style = Paint.Style.STROKE
+    }
+    private var scanProgress = 0f
+    private var animator: ValueAnimator? = null
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1900
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            addUpdateListener {
+                scanProgress = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        animator?.cancel()
+        animator = null
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val inset = 13f
+        val corner = 27f
+        val right = width - inset
+        val bottom = height - inset
+        val scanY = inset + (height - inset * 2) * scanProgress
+
+        canvas.drawRect(inset, scanY - 8f, right, scanY + 8f, glowPaint)
+        canvas.drawLine(inset, scanY, right, scanY, linePaint)
+
+        // Four corner brackets frame the image like a visual-analysis HUD.
+        canvas.drawLine(inset, inset, inset + corner, inset, cornerPaint)
+        canvas.drawLine(inset, inset, inset, inset + corner, cornerPaint)
+        canvas.drawLine(right - corner, inset, right, inset, cornerPaint)
+        canvas.drawLine(right, inset, right, inset + corner, cornerPaint)
+        canvas.drawLine(inset, bottom - corner, inset, bottom, cornerPaint)
+        canvas.drawLine(inset, bottom, inset + corner, bottom, cornerPaint)
+        canvas.drawLine(right - corner, bottom, right, bottom, cornerPaint)
+        canvas.drawLine(right, bottom - corner, right, bottom, cornerPaint)
     }
 }
