@@ -53,6 +53,149 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var ownerTitle: String = ""
     private var ownerSetupDialogVisible = false
 
+    private lateinit var accountStatusText: TextView
+    private val sessionStore by lazy { AtlasSessionStore(this) }
+    @Volatile private var currentSession: AtlasSession? = null
+
+    private fun updateAccountStatus() {
+        runOnUiThread {
+            val email = currentSession?.email
+            accountStatusText.text = if (email.isNullOrBlank()) {
+                "ACCOUNT • NOT SIGNED IN  |  TAP TO SIGN IN"
+            } else {
+                "ACCOUNT • ${email}  |  TAP TO MANAGE"
+            }
+        }
+    }
+
+    private fun showAccountDialog() {
+        val session = currentSession
+        if (session != null) {
+            AlertDialog.Builder(this)
+                .setTitle("ATLAS account")
+                .setMessage("Signed in as ${session.email}")
+                .setPositiveButton("Sign out") { _, _ -> signOutAccount() }
+                .setNegativeButton("Close", null)
+                .show()
+            return
+        }
+
+        val options = arrayOf("Sign in", "Create account")
+        AlertDialog.Builder(this)
+            .setTitle("Connect your ATLAS account")
+            .setMessage("Sign in to sync your ATLAS account across devices.")
+            .setItems(options) { _, which -> showCredentialsDialog(which == 1) }
+            .setNegativeButton("Not now", null)
+            .show()
+    }
+
+    private fun showCredentialsDialog(createAccount: Boolean) {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 12, 48, 0)
+        }
+        val emailInput = EditText(this).apply {
+            hint = "Email address"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        val passwordInput = EditText(this).apply {
+            hint = "Password (at least 8 characters)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        layout.addView(emailInput)
+        layout.addView(passwordInput)
+        AlertDialog.Builder(this)
+            .setTitle(if (createAccount) "Create ATLAS account" else "Sign in to ATLAS")
+            .setView(layout)
+            .setPositiveButton(if (createAccount) "Create account" else "Sign in") { _, _ ->
+                val email = emailInput.text.toString().trim()
+                val password = passwordInput.text.toString()
+                performAccountRequest(if (createAccount) "signup" else "signin", email, password)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun performAccountRequest(action: String, email: String, password: String) {
+        statusText.text = "ATLAS • CONNECTING ACCOUNT"
+        thread {
+            try {
+                val result = AtlasAccountApi.request(action, email, password)
+                val access = result.optString("access_token")
+                val refresh = result.optString("refresh_token")
+                if (access.isBlank() || refresh.isBlank()) {
+                    runOnUiThread {
+                        AlertDialog.Builder(this)
+                            .setTitle("Check your email")
+                            .setMessage("ATLAS sent an email confirmation link to $email. Open that email, confirm your account, then return here and sign in.")
+                            .setPositiveButton("OK", null)
+                            .show()
+                        statusText.text = "ATLAS • EMAIL CONFIRMATION REQUIRED"
+                    }
+                    return@thread
+                }
+                val user = result.optJSONObject("user")
+                val expiresIn = result.optLong("expires_in", 3600L)
+                val session = AtlasSession(access, refresh,
+                    System.currentTimeMillis() / 1000L + expiresIn,
+                    user?.optString("email", email) ?: email)
+                sessionStore.save(session)
+                currentSession = session
+                runOnUiThread {
+                    updateAccountStatus()
+                    statusText.text = "ATLAS • ACCOUNT CONNECTED"
+                    speak("Your ATLAS account is now connected.")
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    statusText.text = "ATLAS • ACCOUNT ERROR"
+                    responseText.text = error.message ?: "Could not connect your account."
+                }
+            }
+        }
+    }
+
+    private fun signOutAccount() {
+        val session = currentSession ?: return
+        thread {
+            try {
+                AtlasAccountApi.request("signout", accessToken = session.accessToken)
+            } catch (_: Exception) {
+                // Local sign-out still clears this device's encrypted session.
+            } finally {
+                sessionStore.clear()
+                currentSession = null
+                updateAccountStatus()
+                runOnUiThread { statusText.text = "ATLAS • SIGNED OUT ON THIS DEVICE" }
+            }
+        }
+    }
+
+    private fun restoreAccountSession() {
+        val saved = sessionStore.load() ?: run {
+            updateAccountStatus()
+            return
+        }
+        thread {
+            try {
+                val result = AtlasAccountApi.request("refresh", refreshToken = saved.refreshToken)
+                val access = result.optString("access_token")
+                val refresh = result.optString("refresh_token")
+                if (access.isBlank() || refresh.isBlank()) throw IllegalStateException("Session refresh failed.")
+                val user = result.optJSONObject("user")
+                val session = AtlasSession(access, refresh,
+                    System.currentTimeMillis() / 1000L + result.optLong("expires_in", 3600L),
+                    user?.optString("email", saved.email) ?: saved.email)
+                sessionStore.save(session)
+                currentSession = session
+            } catch (_: Exception) {
+                sessionStore.clear()
+                currentSession = null
+            }
+            updateAccountStatus()
+        }
+    }
+
     private var speechRecognizer: SpeechRecognizer? = null
     private var stopSpeechRecognizer: SpeechRecognizer? = null
     private lateinit var textToSpeech: TextToSpeech
@@ -87,6 +230,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
 
         createInterface()
+        restoreAccountSession()
 
         textToSpeech = TextToSpeech(this, this)
 
@@ -282,6 +426,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 dp(28)
             )
         )
+
+        accountStatusText = TextView(this).apply {
+            text = "ACCOUNT • NOT SIGNED IN  |  TAP TO SIGN IN"
+            textSize = 9f
+            setTextColor(Color.rgb(0, 190, 125))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(5))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showAccountDialog() }
+        }
+        root.addView(accountStatusText, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(24)
+        ))
 
         orbView = AtlasOrbView(this)
         root.addView(
