@@ -88,25 +88,6 @@ class Atlas3DViewer(private val context: Context) {
             setMargins(dp(16), 0, dp(16), dp(14))
         })
 
-        val safeUrl = modelUrl.takeIf { it.startsWith("https://") }
-            ?: DEFAULT_MODEL_URL
-        scene.modelLoader.loadModelInstanceAsync(safeUrl) { instance ->
-            if (instance != null && !scene.isDestroyed) {
-                scene.addChildNode(ModelNode(
-                    modelInstance = instance,
-                    autoAnimate = true,
-                    scaleToUnits = 1.0f
-                ))
-                root.findViewWithTag<TextView>("atlas_model_status")?.apply {
-                    text = "3D MODEL ONLINE"
-                    setTextColor(Color.rgb(78, 255, 190))
-                }
-            } else if (!scene.isDestroyed) {
-                root.findViewWithTag<TextView>("atlas_model_status")?.text =
-                    "MODEL COULD NOT LOAD • CHECK CONNECTION"
-            }
-        }
-
         val status = TextView(context).apply {
             tag = "atlas_model_status"
             text = "LOADING 3D GEOMETRY..."
@@ -123,6 +104,22 @@ class Atlas3DViewer(private val context: Context) {
             topMargin = dp(62)
             marginEnd = dp(12)
         })
+
+        val safeUrl = modelUrl.takeIf { it.startsWith("https://") }
+            ?: DEFAULT_MODEL_URL
+        scene.modelLoader.loadModelInstanceAsync(safeUrl) { instance ->
+            if (instance != null) {
+                scene.addChildNode(ModelNode(
+                    modelInstance = instance,
+                    autoAnimate = true,
+                    scaleToUnits = 1.0f
+                ))
+                status.text = "3D MODEL ONLINE"
+                status.setTextColor(Color.rgb(78, 255, 190))
+            } else {
+                status.text = "MODEL COULD NOT LOAD • CHECK CONNECTION"
+            }
+        }
         return root
     }
 
