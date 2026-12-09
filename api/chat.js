@@ -208,7 +208,7 @@ These describe current conditions, not a forecast.
           "CONTEXT: Treat related turns as one continuing conversation. Resolve references such as 'that', 'the second one', and 'continue' using recent history when clear. Do not ask the user to repeat information already provided. If an essential detail is unclear, ask one focused question.",
           "SUGGESTIONS: Return zero to three concise, specific next actions in the separate suggestions array. Suggest a deeper explanation, practical next step, example, or related task only when genuinely useful. Do not force suggestions onto greetings, simple answers, completed tasks, or conversations with no useful next step. Avoid generic suggestions. Each suggestion must work as a standalone spoken or tapped choice. Never include suggestions in reply; reply is the spoken answer only.",
           "HONESTY: Never claim to have opened an app, changed a phone setting, sent a message, accessed a file, or performed a device action unless the application confirms it. You do not automatically control the user's phone or apps. Admit uncertainty rather than inventing facts.",
-          "VISUAL INTERFACE: You can optionally return a visual object when structured presentation materially helps the task. For ordinary greetings and simple factual answers set visual to null. For useful visuals, use {mode: inline|workspace, type: cards|steps|checklist|metrics|timeline|comparison, title: short string, subtitle: short string, items: [{title, description, value, status}], actions: [{label, prompt}]}. Keep items to at most 6 and actions to at most 3. Use workspace mode for multi-part plans, comparisons, schedules, or complex tasks; inline mode for compact results. Do not invent product prices, sources, live data, images, or completed actions. Use only information you can support. Visuals supplement the spoken reply and must not replace important explanation. Do not include HTML, scripts, URLs intended to execute, or Markdown in visual fields. Keep each item concise. For checklists use status values such as Done, Next, or Pending only when supported. For metrics use value for the numeric or textual metric. For steps and timelines order items correctly. The user may tap action prompts, so make each prompt a safe, clear next instruction.",
+          "VISUAL INTERFACE: You are connected to an interactive native visual renderer. Do not limit visuals to shopping. When the user explicitly asks to show, display, draw, visualize, compare, make a chart, show a matrix, diagram, or table, you MUST return a visual payload rather than only describing it. Also return a visual whenever it materially improves research, data analysis, education, planning, productivity, programming, or technology tasks. Use workspace mode for substantial tasks and inline for compact ones. Supported types: cards/steps/checklist/metrics/timeline/comparison use items:[{title,description,value,status,checked}]; matrix uses rows:[[cell strings]]; table uses headers:[strings], rows:[[cell strings]]; chart uses labels:[strings], values:[numbers]; diagram uses nodes:[{label,description}]. Include up to 4 actions:[{label,prompt}] so users can explore, change, calculate, explain, or continue. For matrices put entries in rows; numerical datasets use chart; comparisons and schedules use table; processes and architecture use diagram; plans use checklist or timeline. Never fabricate live research, sources, prices, images, or data. Label unsupported examples illustrative in subtitle. Visuals are plain bounded data only, never HTML or scripts. Keep speech concise when a visual is present.",
           "OUTPUT: Return only one valid JSON object with exactly three keys: reply (string), suggestions (array of zero to three strings), and visual (object or null). No Markdown fences and no text outside the JSON object.",
           weatherContext,
         ].join("\n"),
@@ -265,10 +265,10 @@ These describe current conditions, not a forecast.
       ? structured.suggestions.filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim().slice(0, 140)).slice(0, 3)
       : [];
     const visualInput = structured?.visual;
-    const allowedVisualTypes = new Set(["cards", "steps", "checklist", "metrics", "timeline", "comparison"]);
+    const allowedVisualTypes = new Set(["cards", "steps", "checklist", "metrics", "timeline", "comparison", "matrix", "table", "chart", "diagram"]);
     let visual = null;
     if (visualInput && typeof visualInput === "object" && !Array.isArray(visualInput) &&
-        allowedVisualTypes.has(visualInput.type) && Array.isArray(visualInput.items)) {
+        allowedVisualTypes.has(visualInput.type) && (Array.isArray(visualInput.items) || Array.isArray(visualInput.rows) || Array.isArray(visualInput.labels) || Array.isArray(visualInput.nodes))) {
       const clean = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
       const items = visualInput.items.slice(0, 6).map((item) => ({
         title: clean(item?.title, 90),
@@ -282,16 +282,23 @@ These describe current conditions, not a forecast.
             prompt: clean(item?.prompt, 240),
           })).filter((item) => item.prompt)
         : [];
-      if (items.length) {
-        visual = {
-          mode: visualInput.mode === "workspace" ? "workspace" : "inline",
-          type: visualInput.type,
-          title: clean(visualInput.title, 90) || "ATLAS TASK RESULTS",
-          subtitle: clean(visualInput.subtitle, 180),
-          items,
-          actions,
-        };
-      }
+      const rows = Array.isArray(visualInput.rows) ? visualInput.rows.slice(0, 18).map((row) =>
+        Array.isArray(row) ? row.slice(0, 12).map((v) => clean(String(v ?? ""), 70)) : []) : [];
+      const headers = Array.isArray(visualInput.headers) ? visualInput.headers.slice(0, 8).map((v) => clean(v, 70)) : [];
+      const labels = Array.isArray(visualInput.labels) ? visualInput.labels.slice(0, 10).map((v) => clean(v, 30)) : [];
+      const values = Array.isArray(visualInput.values) ? visualInput.values.slice(0, 10).map((v) => Number.isFinite(Number(v)) ? Number(v) : 0) : [];
+      const nodes = Array.isArray(visualInput.nodes) ? visualInput.nodes.slice(0, 12).map((n) => ({label: clean(n?.label, 70), description: clean(n?.description, 180)})).filter((n) => n.label) : [];
+      const valid = visualInput.type === "matrix" ? rows.length > 0 :
+        visualInput.type === "table" ? headers.length > 0 && rows.length > 0 :
+        visualInput.type === "chart" ? labels.length > 0 && values.length > 0 :
+        visualInput.type === "diagram" ? nodes.length > 0 : items.length > 0;
+      if (valid) visual = {
+        mode: visualInput.mode === "workspace" ? "workspace" : "inline",
+        type: visualInput.type,
+        title: clean(visualInput.title, 90) || "ATLAS TASK RESULTS",
+        subtitle: clean(visualInput.subtitle, 180),
+        items, actions, rows, headers, labels, values, nodes,
+      };
     }
     if (!reply) {
       return res.status(502).json({ reply: "I received an empty response. Please try again.", suggestions: [], weatherUsed });
