@@ -5,10 +5,12 @@ on:
   pull_request:
     branches:
       - main
+      - feature/supabase-cloud-auth
   push:
     branches:
       - main
       - feature/supabase-cloud-auth
+      - feature/atlas-dynamic-interface
 
 jobs:
   build:
