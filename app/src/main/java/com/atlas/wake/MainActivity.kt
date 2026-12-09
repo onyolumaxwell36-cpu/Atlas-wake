@@ -1038,7 +1038,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         thread {
             var connection: HttpURLConnection? = null
             try {
-                val url = URL("https://atlas-wake.vercel.app/api/products?q=" + Uri.encode(query))
+                val url = URL("https://atlas-wake-git-feature-atlas-dynamic-interface-atlas-172e.vercel.app/api/products?q=" + Uri.encode(query))
                 connection = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 12000
