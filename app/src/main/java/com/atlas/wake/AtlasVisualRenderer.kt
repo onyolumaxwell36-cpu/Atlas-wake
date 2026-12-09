@@ -1,168 +1,186 @@
 package com.atlas.wake
 
-import android.app.Activity
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.max
 
-/**
- * Renders safe, bounded visual payloads returned by the ATLAS task engine.
- * The same renderer is used inline and inside the expanded workspace.
- */
-class AtlasVisualRenderer(
-    private val context: Context,
-    private val onAction: (String) -> Unit
-) {
+/** Native interactive renderer for ATLAS learning, research, planning and technical visuals. */
+class AtlasVisualRenderer(private val context: Context, private val onAction: (String) -> Unit) {
     private val density = context.resources.displayMetrics.density
-    private fun dp(value: Int): Int = (value * density).toInt()
-
-    private val background = Color.rgb(3, 20, 16)
+    private fun dp(v: Int) = (v * density).toInt()
     private val surface = Color.rgb(5, 34, 26)
     private val accent = Color.rgb(0, 235, 135)
     private val muted = Color.rgb(160, 190, 178)
 
     fun createView(payload: JSONObject, expanded: Boolean = false): View {
-        val scroll = ScrollView(context).apply {
-            isFillViewport = true
-            clipToPadding = false
-            setPadding(dp(2), dp(4), dp(2), dp(8))
-        }
-        val content = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(4), dp(4), dp(4), dp(8))
-        }
-        scroll.addView(content)
-
-        val title = safeText(payload.optString("title"), "ATLAS TASK RESULTS", 90)
-        val subtitle = safeText(payload.optString("subtitle"), "", 180)
+        val scroll = ScrollView(context).apply { isFillViewport = true; setPadding(dp(3), dp(4), dp(3), dp(8)) }
+        val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(5), dp(5), dp(5), dp(10)) }
+        scroll.addView(root)
         val type = payload.optString("type", "cards").lowercase()
-        val items = payload.optJSONArray("items")
-        val maxItems = if (expanded) 10 else 6
-
-        val eyebrow = text("ATLAS  /  ${type.replaceFirstChar { it.uppercase() }}", 9f, accent, true)
-        eyebrow.letterSpacing = 0.12f
-        content.addView(eyebrow)
-
-        val heading = text(title, if (expanded) 21f else 17f, Color.WHITE, true)
-        heading.setPadding(0, dp(3), 0, dp(2))
-        content.addView(heading)
-
-        if (subtitle.isNotBlank()) {
-            val supporting = text(subtitle, 11f, muted, false)
-            supporting.setPadding(0, 0, 0, dp(8))
-            content.addView(supporting)
+        root.addView(text("ATLAS  /  ${type.uppercase()}", 9f, accent, true))
+        root.addView(text(safe(payload.optString("title"), "ATLAS TASK RESULTS", 90), if (expanded) 22f else 18f, Color.WHITE, true).apply { setPadding(0, dp(4), 0, dp(3)) })
+        val subtitle = safe(payload.optString("subtitle"), "", 180)
+        if (subtitle.isNotBlank()) root.addView(text(subtitle, 11f, muted, false).apply { setPadding(0, 0, 0, dp(9)) })
+        when (type) {
+            "matrix" -> matrix(root, payload)
+            "table" -> table(root, payload)
+            "chart" -> chart(root, payload)
+            "diagram" -> diagram(root, payload)
+            else -> items(root, payload, type, expanded)
         }
-
-        if (items == null || items.length() == 0) {
-            content.addView(text("There are no visual items to display yet.", 12f, muted, false))
-            return scroll
-        }
-
-        val count = minOf(items.length(), maxItems)
-        for (index in 0 until count) {
-            val item = items.optJSONObject(index) ?: continue
-            content.addView(createItem(item, index, type))
-        }
-
         val actions = payload.optJSONArray("actions")
         if (actions != null && actions.length() > 0) {
-            val actionHeading = text("NEXT ACTIONS", 9f, accent, true)
-            actionHeading.setPadding(0, dp(8), 0, dp(5))
-            content.addView(actionHeading)
-            for (index in 0 until minOf(actions.length(), 3)) {
-                val action = actions.optJSONObject(index) ?: continue
-                val label = safeText(action.optString("label"), "Continue", 48)
-                val prompt = safeText(action.optString("prompt"), "", 240)
-                if (prompt.isBlank()) continue
-                val button = Button(context).apply {
-                    text = label
-                    textSize = 11f
-                    isAllCaps = false
-                    setTextColor(Color.WHITE)
-                    background = rounded(surface, accent, 12)
-                    setOnClickListener { onAction(prompt) }
-                }
-                content.addView(button, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(44)
-                ).apply { topMargin = dp(4) })
+            root.addView(text("EXPLORE FURTHER", 9f, accent, true).apply { setPadding(0, dp(12), 0, dp(5)) })
+            for (i in 0 until minOf(actions.length(), 4)) {
+                val action = actions.optJSONObject(i) ?: continue
+                val prompt = safe(action.optString("prompt"), "", 240)
+                if (prompt.isNotBlank()) root.addView(button(safe(action.optString("label"), "Explore", 48)) { onAction(prompt) })
             }
         }
         return scroll
     }
 
-    private fun createItem(item: JSONObject, index: Int, type: String): View {
-        val card = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = rounded(surface, Color.rgb(0, 100, 66), 14)
-        }
-        val title = safeText(item.optString("title"), "Item ${index + 1}", 90)
-        val description = safeText(item.optString("description"), "", 220)
-        val value = safeText(item.optString("value"), "", 60)
-        val status = safeText(item.optString("status"), "", 40)
-
-        val top = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val marker = when (type) {
-            "steps", "timeline" -> "${index + 1}."
-            "checklist" -> "✓"
-            else -> "◆"
-        }
-        val markerView = text(marker, 13f, accent, true)
-        markerView.setPadding(0, 0, dp(9), 0)
-        top.addView(markerView)
-        val titleView = text(title, 13f, Color.WHITE, true)
-        top.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f))
-        if (status.isNotBlank()) {
-            val statusView = text(status, 9f, accent, true)
-            top.addView(statusView)
-        }
-        card.addView(top)
-
-        if (value.isNotBlank()) {
-            val valueView = text(value, if (type == "metrics") 22f else 14f, accent, true)
-            valueView.setPadding(0, dp(5), 0, 0)
-            card.addView(valueView)
-        }
-        if (description.isNotBlank()) {
-            val descriptionView = text(description, 11f, muted, false)
-            descriptionView.setPadding(0, dp(4), 0, 0)
-            card.addView(descriptionView)
-        }
-        return card.apply {
-            val params = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            params.bottomMargin = dp(7)
-            layoutParams = params
+    private fun items(root: LinearLayout, payload: JSONObject, type: String, expanded: Boolean) {
+        val arr = payload.optJSONArray("items") ?: JSONArray()
+        for (i in 0 until minOf(arr.length(), if (expanded) 14 else 7)) {
+            val item = arr.optJSONObject(i) ?: continue
+            val card = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(10), dp(12), dp(10)); background = rounded(surface, Color.rgb(0,100,66), 14) }
+            val title = safe(item.optString("title"), "Item ${i+1}", 90)
+            if (type == "checklist") {
+                val check = CheckBox(context).apply { text = title; textSize = 13f; setTextColor(Color.WHITE); buttonTintList = android.content.res.ColorStateList.valueOf(accent); isChecked = item.optBoolean("checked", false) }
+                card.addView(check)
+                check.setOnCheckedChangeListener { _, checked -> check.alpha = if (checked) .65f else 1f }
+            } else {
+                card.addView(text((if (type == "steps" || type == "timeline") "${i+1}. " else "◆  ") + title, 13f, Color.WHITE, true))
+            }
+            val value = safe(item.optString("value"), "", 80)
+            if (value.isNotBlank()) card.addView(text(value, if (type == "metrics") 23f else 14f, accent, true).apply { setPadding(0, dp(5), 0, 0) })
+            val desc = safe(item.optString("description"), "", 240)
+            if (desc.isNotBlank()) card.addView(text(desc, 11f, muted, false).apply { setPadding(0, dp(4), 0, 0) })
+            root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
         }
     }
 
-    private fun text(value: String, size: Float, color: Int, bold: Boolean): TextView =
-        TextView(context).apply {
-            text = value
-            textSize = size
-            setTextColor(color)
-            if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    private fun matrix(root: LinearLayout, payload: JSONObject) {
+        val rows = payload.optJSONArray("rows") ?: JSONArray()
+        val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(7), dp(7), dp(7), dp(7)); background = rounded(surface, accent, 12) }
+        val cells = mutableListOf<TextView>()
+        var selected = -1
+        for (r in 0 until minOf(rows.length(), 12)) {
+            val row = rows.optJSONArray(r) ?: continue
+            val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 0 until minOf(row.length(), 12)) {
+                val index = r * 12 + c
+                val cell = text(row.optString(c).take(18), 12f, Color.WHITE, true).apply {
+                    gravity = Gravity.CENTER; setPadding(dp(4), dp(10), dp(4), dp(10)); background = rounded(Color.rgb(3,20,16), Color.rgb(0,110,75), 6)
+                    setOnClickListener {
+                        selected = index
+                        cells.forEachIndexed { idx, v -> v.background = rounded(if (idx == selected) Color.rgb(0,85,56) else Color.rgb(3,20,16), if (idx == selected) accent else Color.rgb(0,110,75), 6) }
+                    }
+                }
+                cells.add(cell)
+                line.addView(cell, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+            }
+            box.addView(line)
         }
-
-    private fun rounded(fill: Int, stroke: Int, radius: Int) = GradientDrawable().apply {
-        setColor(fill)
-        cornerRadius = dp(radius).toFloat()
-        setStroke(dp(1), stroke)
+        root.addView(box)
+        root.addView(text("Tap a cell to highlight it.", 10f, muted, false))
     }
 
-    private fun safeText(value: String?, fallback: String, maxLength: Int): String =
-        value.orEmpty().trim().take(maxLength).ifBlank { fallback }
+    private fun table(root: LinearLayout, payload: JSONObject) {
+        val headers = payload.optJSONArray("headers") ?: JSONArray()
+        val rows = payload.optJSONArray("rows") ?: JSONArray()
+        val horizontal = HorizontalScrollView(context)
+        val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(5), dp(5), dp(5), dp(5)); background = rounded(surface, accent, 10) }
+        fun row(values: JSONArray, heading: Boolean) {
+            val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            for (i in 0 until minOf(values.length(), 8)) {
+                line.addView(text(values.optString(i).take(70), 10f, if (heading) accent else Color.WHITE, heading).apply { setPadding(dp(7), dp(8), dp(7), dp(8)) }, LinearLayout.LayoutParams(dp(112), -2))
+            }
+            grid.addView(line)
+        }
+        row(headers, true)
+        for (i in 0 until minOf(rows.length(), 18)) rows.optJSONArray(i)?.let { row(it, false) }
+        horizontal.addView(grid); root.addView(horizontal)
+        root.addView(text("Swipe sideways to inspect all columns.", 10f, muted, false))
+    }
+
+    private fun chart(root: LinearLayout, payload: JSONObject) {
+        val labels = payload.optJSONArray("labels") ?: JSONArray()
+        val values = payload.optJSONArray("values") ?: JSONArray()
+        if (labels.length() == 0 || values.length() == 0) { root.addView(text("Chart data is unavailable.", 12f, muted, false)); return }
+        root.addView(InteractiveChart(context, labels, values), LinearLayout.LayoutParams(-1, dp(210)))
+        root.addView(text("Tap a bar to reveal its value.", 10f, muted, false))
+    }
+
+    private fun diagram(root: LinearLayout, payload: JSONObject) {
+        val nodes = payload.optJSONArray("nodes") ?: JSONArray()
+        val detail = text("Tap a concept to inspect it.", 11f, accent, true).apply { setPadding(0, dp(5), 0, dp(8)) }
+        root.addView(detail)
+        for (i in 0 until minOf(nodes.length(), 12)) {
+            val node = nodes.optJSONObject(i) ?: continue
+            val label = safe(node.optString("label"), "Concept ${i+1}", 70)
+            val description = safe(node.optString("description"), "", 180)
+            root.addView(button(label) { detail.text = if (description.isBlank()) label else "$label — $description" })
+            if (i < nodes.length()-1) root.addView(text("↓", 17f, accent, true).apply { gravity = Gravity.CENTER })
+        }
+    }
+
+    private fun button(label: String, click: () -> Unit) = Button(context).apply {
+        text = label; textSize = 11f; isAllCaps = false; setTextColor(Color.WHITE); background = rounded(surface, accent, 12); setOnClickListener { click() }
+        layoutParams = LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(4); bottomMargin = dp(3) }
+    }
+    private fun text(value: String, size: Float, color: Int, bold: Boolean) = TextView(context).apply {
+        text = value; textSize = size; setTextColor(color); if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    }
+    private fun rounded(fill: Int, stroke: Int, radius: Int) = GradientDrawable().apply { setColor(fill); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke) }
+    private fun safe(value: String?, fallback: String, limit: Int) = value.orEmpty().trim().take(limit).ifBlank { fallback }
+
+    private inner class InteractiveChart(ctx: Context, private val labels: JSONArray, private val values: JSONArray) : View(ctx) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var selected = -1
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val n = minOf(labels.length(), values.length(), 10)
+            if (n == 0) return
+            val left = dp(24).toFloat(); val bottom = height - dp(34).toFloat(); val top = dp(16).toFloat()
+            val nums = (0 until n).map { values.optDouble(it, 0.0).toFloat() }
+            val maximum = max(1f, nums.maxOrNull() ?: 1f)
+            val slot = (width - left - dp(12)) / n
+            paint.color = Color.rgb(75,115,98); canvas.drawLine(left, bottom, width-dp(8).toFloat(), bottom, paint)
+            for (i in 0 until n) {
+                val x = left + i * slot + slot * .2f
+                val h = (bottom-top) * nums[i].coerceAtLeast(0f) / maximum
+                paint.color = if (i == selected) Color.WHITE else accent
+                canvas.drawRoundRect(x, bottom-h, x+slot*.55f, bottom, dp(5).toFloat(), dp(5).toFloat(), paint)
+                paint.color = muted; paint.textSize = dp(9).toFloat(); canvas.drawText(labels.optString(i).take(9), x-dp(3), height-dp(10).toFloat(), paint)
+                if (i == selected) { paint.color = Color.WHITE; paint.textSize = dp(10).toFloat(); canvas.drawText(nums[i].toString(), x, max(top,bottom-h-dp(5)), paint) }
+            }
+        }
+        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+            if (event.action == android.view.MotionEvent.ACTION_UP) {
+                val n = minOf(labels.length(), values.length(), 10)
+                if (n == 0) return false
+                val slot = (width-dp(36)).toFloat()/n
+                selected = (((event.x-dp(24))/slot).toInt()).coerceIn(0,n-1)
+                invalidate(); performClick(); return true
+            }
+            return true
+        }
+        override fun performClick(): Boolean { super.performClick(); return true }
+    }
 }
