@@ -48,6 +48,10 @@ class AtlasVisualRenderer(private val context: Context, private val onAction: (S
             "chart" -> chart(root, payload)
             "diagram" -> diagram(root, payload)
             "imagegallery" -> imageGallery(root, payload, expanded)
+            "model3d" -> root.addView(Atlas3DViewer(context).createView(
+                safe(payload.optString("title"), "3D MODEL", 90),
+                safe(payload.optString("modelUrl"), "", 1200)
+            ), LinearLayout.LayoutParams(-1, dp(if (expanded) 520 else 420)))
             else -> items(root, payload, type, expanded)
         }
         val actions = payload.optJSONArray("actions")
