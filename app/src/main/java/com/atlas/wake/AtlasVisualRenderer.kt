@@ -3,6 +3,8 @@ package com.atlas.wake
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.BitmapFactory
+import android.app.AlertDialog
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -12,11 +14,15 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ImageView
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.max
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
 
 /** Native interactive renderer for ATLAS learning, research, planning and technical visuals. */
 class AtlasVisualRenderer(private val context: Context, private val onAction: (String) -> Unit) {
@@ -40,6 +46,7 @@ class AtlasVisualRenderer(private val context: Context, private val onAction: (S
             "table" -> table(root, payload)
             "chart" -> chart(root, payload)
             "diagram" -> diagram(root, payload)
+            "imagegallery" -> imageGallery(root, payload, expanded)
             else -> items(root, payload, type, expanded)
         }
         val actions = payload.optJSONArray("actions")
@@ -52,6 +59,101 @@ class AtlasVisualRenderer(private val context: Context, private val onAction: (S
             }
         }
         return scroll
+    }
+
+
+    /** Displays actual retrieved reference images, with source and licence attribution. */
+    private fun imageGallery(root: LinearLayout, payload: JSONObject, expanded: Boolean) {
+        val images = payload.optJSONArray("images") ?: JSONArray()
+        if (images.length() == 0) {
+            root.addView(text("No reference images were found for this subject.", 12f, muted, false))
+            return
+        }
+
+        root.addView(text("REFERENCE IMAGE GALLERY", 9f, accent, true).apply {
+            setPadding(0, dp(4), 0, dp(8))
+        })
+
+        for (index in 0 until minOf(images.length(), if (expanded) 6 else 3)) {
+            val item = images.optJSONObject(index) ?: continue
+            val title = safe(item.optString("title"), "Reference image " + (index + 1), 110)
+            val description = safe(item.optString("description"), "", 260)
+            val imageUrl = safe(item.optString("image"), "", 1200)
+            val sourceUrl = safe(item.optString("source"), "", 1200)
+            val license = safe(item.optString("license"), "See source page", 80)
+
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(9), dp(9), dp(9), dp(9))
+                background = rounded(surface, Color.rgb(0, 120, 82), 14)
+            }
+            card.addView(text(title, 13f, Color.WHITE, true).apply {
+                setPadding(dp(2), dp(2), dp(2), dp(7))
+            })
+
+            val picture = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                adjustViewBounds = true
+                minimumHeight = dp(if (expanded) 210 else 170)
+                setBackgroundColor(Color.rgb(1, 14, 12))
+                contentDescription = title
+            }
+            card.addView(picture, LinearLayout.LayoutParams(-1, dp(if (expanded) 250 else 190)))
+            card.addView(text(if (description.isBlank()) "Reference image" else description, 10f, muted, false)
+                .apply { setPadding(dp(2), dp(7), dp(2), dp(3)) })
+            card.addView(text("Source: Wikimedia Commons  •  Licence: " + license, 9f, accent, false)
+                .apply { setPadding(dp(2), dp(3), dp(2), dp(2)) })
+
+            if (sourceUrl.startsWith("https://")) {
+                card.setOnClickListener {
+                    try {
+                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(sourceUrl))
+                        context.startActivity(intent)
+                    } catch (_: Exception) { }
+                }
+            }
+
+            root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+            if (imageUrl.startsWith("https://")) {
+                thread {
+                    var connection: HttpURLConnection? = null
+                    val bitmap = try {
+                        connection = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 12000
+                            readTimeout = 18000
+                            instanceFollowRedirects = true
+                        }
+                        connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        connection?.disconnect()
+                    }
+                    picture.post {
+                        if (bitmap != null) {
+                            picture.setImageBitmap(bitmap)
+                            picture.setOnClickListener {
+                                val enlarged = ImageView(context).apply {
+                                    setImageBitmap(bitmap)
+                                    scaleType = ImageView.ScaleType.FIT_CENTER
+                                    adjustViewBounds = true
+                                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                                }
+                                AlertDialog.Builder(context)
+                                    .setTitle(title)
+                                    .setView(enlarged)
+                                    .setPositiveButton("Close", null)
+                                    .show()
+                            }
+                        } else {
+                            picture.setImageDrawable(null)
+                            picture.contentDescription = "Image could not be loaded: " + title
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun items(root: LinearLayout, payload: JSONObject, type: String, expanded: Boolean) {
