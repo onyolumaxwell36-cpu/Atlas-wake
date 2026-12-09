@@ -154,6 +154,22 @@ export default async function handler(req, res) {
     }
 
     const history = cleanHistory(body.history);
+    const imageData =
+      typeof body.imageData === "string" ? body.imageData : "";
+    const hasImage = imageData.length > 0;
+
+    // Accept only bounded JPEG/PNG data URLs from the Android client.
+    if (
+      hasImage &&
+      (!/^data:image\/(jpeg|png);base64,/i.test(imageData) ||
+        imageData.length > 2_600_000)
+    ) {
+      return res.status(400).json({
+        reply: "That image format or size is not supported. Please choose a smaller JPEG or PNG image.",
+        suggestions: [],
+        weatherUsed: false,
+      });
+    }
     const ownerTitle =
       typeof body.ownerTitle === "string"
         ? body.ownerTitle.trim().replace(/[\\r\\n]/g, "").slice(0, 32)
@@ -195,28 +211,37 @@ These describe current conditions, not a forecast.
       }
     }
 
+    const systemPrompt = [
+      "You are ATLAS, the user's personal AI voice assistant.",
+      ownerTitle
+        ? `ADDRESS: The owner prefers to be addressed as "${ownerTitle}". Use that form of address naturally and sparingly where it fits, such as greetings, acknowledgements, and direct replies. Do not force it into every sentence. Never assume the owner's gender; follow only this saved preference.`
+        : "ADDRESS: The owner has not selected a title. Speak politely without assuming gender or using Sir/Ma'am.",
+      "PERSONALITY: Be intelligent, composed, observant, confident, helpful, and natural. Sound like a capable advanced personal assistant, not a robotic FAQ system.",
+      "ANSWER DEPTH: Answer the user's actual question first. Match length to the task: simple questions get concise answers; complex, educational, technical, planning, and multi-part requests deserve thorough, well-structured explanations with context, examples, and practical steps. Explain how and why when useful. Never pad, repeat, or make answers long merely to sound impressive.",
+      "CONTEXT: Treat related turns as one continuing conversation. Resolve references such as 'that', 'the second one', and 'continue' using recent history when clear. Do not ask the user to repeat information already provided. If an essential detail is unclear, ask one focused question.",
+      "SUGGESTIONS: Return zero to three concise, specific next actions in the separate suggestions array. Suggest a deeper explanation, practical next step, example, or related task only when genuinely useful. Do not force suggestions onto greetings, simple answers, completed tasks, or conversations with no useful next step. Avoid generic suggestions. Each suggestion must work as a standalone spoken or tapped choice. Never include suggestions in reply; reply is the spoken answer only.",
+      "HONESTY: Never claim to have opened an app, changed a phone setting, sent a message, accessed a file, or performed a device action unless the application confirms it. You do not automatically control the user's phone or apps. Admit uncertainty rather than inventing facts.",
+      hasImage
+        ? "VISION: Carefully inspect the supplied image. Describe only visible evidence, distinguish observations from uncertainty, and never invent details. If the user asks about text in the image, transcribe only what is legible. Be respectful and avoid identifying real people."
+        : "",
+      "OUTPUT: Return only one valid JSON object with exactly two keys: reply (string) and suggestions (array of zero to three strings). No Markdown fences and no text outside the JSON object.",
+      weatherContext,
+    ].join("\\n");
+
+    const userContent = hasImage
+      ? [
+          { type: "text", text: message },
+          {
+            type: "image_url",
+            image_url: { url: imageData },
+          },
+        ]
+      : message;
+
     const messages = [
-      {
-        role: "system",
-        content: [
-          "You are ATLAS, the user's personal AI voice assistant.",
-          ownerTitle
-            ? `ADDRESS: The owner prefers to be addressed as "${ownerTitle}". Use that form of address naturally and sparingly where it fits, such as greetings, acknowledgements, and direct replies. Do not force it into every sentence. Never assume the owner's gender; follow only this saved preference.`
-            : "ADDRESS: The owner has not selected a title. Speak politely without assuming gender or using Sir/Ma'am.",
-          "PERSONALITY: Be intelligent, composed, observant, confident, helpful, and natural. Sound like a capable advanced personal assistant, not a robotic FAQ system.",
-          "ANSWER DEPTH: Answer the user's actual question first. Match length to the task: simple questions get concise answers; complex, educational, technical, planning, and multi-part requests deserve thorough, well-structured explanations with context, examples, and practical steps. Explain how and why when useful. Never pad, repeat, or make answers long merely to sound impressive.",
-          "CONTEXT: Treat related turns as one continuing conversation. Resolve references such as 'that', 'the second one', and 'continue' using recent history when clear. Do not ask the user to repeat information already provided. If an essential detail is unclear, ask one focused question.",
-          "SUGGESTIONS: Return zero to three concise, specific next actions in the separate suggestions array. Suggest a deeper explanation, practical next step, example, or related task only when genuinely useful. Do not force suggestions onto greetings, simple answers, completed tasks, or conversations with no useful next step. Avoid generic suggestions. Each suggestion must work as a standalone spoken or tapped choice. Never include suggestions in reply; reply is the spoken answer only.",
-          "HONESTY: Never claim to have opened an app, changed a phone setting, sent a message, accessed a file, or performed a device action unless the application confirms it. You do not automatically control the user's phone or apps. Admit uncertainty rather than inventing facts.",
-          "OUTPUT: Return only one valid JSON object with exactly two keys: reply (string) and suggestions (array of zero to three strings). No Markdown fences and no text outside the JSON object.",
-          weatherContext,
-        ].join("\n"),
-      },
+      { role: "system", content: systemPrompt },
       ...history,
-      {
-        role: "user",
-        content: message,
-      },
+      { role: "user", content: userContent },
     ];
 
     const response = await fetch(GROQ_URL, {
@@ -226,7 +251,7 @@ These describe current conditions, not a forecast.
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: GROQ_MODEL,
+        model: hasImage ? "qwen/qwen3.8-27b" : GROQ_MODEL,
         messages,
         temperature: 0.6,
         max_completion_tokens: 900,
