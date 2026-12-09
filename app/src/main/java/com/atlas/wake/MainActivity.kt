@@ -69,6 +69,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (cloudTitle.isNotBlank() || !ownerPreferences.contains("owner_title")) {
                     ownerTitle = cloudTitle
                     ownerPreferences.edit().putString("owner_title", cloudTitle).apply()
+                } else {
+                    ownerTitle = ownerPreferences.getString("owner_title", "").orEmpty()
+                    saveOwnerTitleToCloud(ownerTitle)
                 }
                 val cloud = AtlasCloudApi.request(session, cloudPayload("sync_conversation"))
                 cloudConversationId = cloud.optString("conversationId").takeIf { it.isNotBlank() }
@@ -241,7 +244,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             try {
                 AtlasAccountApi.request("signout", accessToken = session.accessToken)
             } catch (_: Exception) {
-                // Local sign-out still clears this device's encrypted session.
+                // The local encrypted session is cleared even if the device is offline.
             } finally {
                 sessionStore.clear()
                 currentSession = null
@@ -270,8 +273,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 currentSession = session
                 loadCloudAccountData(session)
             } catch (_: Exception) {
-                sessionStore.clear()
-                currentSession = null
+                // Preserve the encrypted refresh token if the device is temporarily offline.
+                currentSession = saved
             }
             updateAccountStatus()
         }
