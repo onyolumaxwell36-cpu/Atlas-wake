@@ -57,6 +57,85 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val sessionStore by lazy { AtlasSessionStore(this) }
     @Volatile private var currentSession: AtlasSession? = null
 
+    @Volatile private var cloudConversationId: String? = null
+
+    private fun cloudPayload(action: String) = JSONObject().put("action", action)
+
+    private fun loadCloudAccountData(session: AtlasSession) {
+        thread {
+            try {
+                val profile = AtlasCloudApi.request(session, cloudPayload("load_profile"))
+                val cloudTitle = profile.optString("ownerTitle", "")
+                if (cloudTitle.isNotBlank() || !ownerPreferences.contains("owner_title")) {
+                    ownerTitle = cloudTitle
+                    ownerPreferences.edit().putString("owner_title", cloudTitle).apply()
+                }
+                val cloud = AtlasCloudApi.request(session, cloudPayload("sync_conversation"))
+                cloudConversationId = cloud.optString("conversationId").takeIf { it.isNotBlank() }
+                val rows = cloud.optJSONArray("messages")
+                if (rows != null) {
+                    synchronized(conversation) {
+                        conversation.clear()
+                        for (i in 0 until rows.length()) {
+                            val item = rows.optJSONObject(i) ?: continue
+                            val role = item.optString("role")
+                            val content = item.optString("content")
+                            if (role in setOf("user", "assistant") && content.isNotBlank()) {
+                                conversation.add(ChatMessage(role, content))
+                            }
+                        }
+                        while (conversation.size > 20) conversation.removeAt(0)
+                    }
+                }
+                runOnUiThread {
+                    updateAccountStatus()
+                    statusText.text = "ATLAS • CLOUD SYNC READY"
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    statusText.text = "ATLAS • CLOUD SYNC UNAVAILABLE"
+                }
+            }
+        }
+    }
+
+    private fun saveOwnerTitleToCloud(title: String) {
+        val session = currentSession ?: return
+        thread {
+            try {
+                AtlasCloudApi.request(session, JSONObject()
+                    .put("action", "save_profile")
+                    .put("ownerTitle", title.take(32)))
+            } catch (_: Exception) {
+                // Keep the local preference; retry cloud sync on next account load.
+            }
+        }
+    }
+
+    private fun syncCompletedTurnToCloud(userMessage: String, assistantMessage: String) {
+        val session = currentSession ?: return
+        thread {
+            try {
+                var id = cloudConversationId
+                if (id.isNullOrBlank()) {
+                    val cloud = AtlasCloudApi.request(session, cloudPayload("sync_conversation"))
+                    id = cloud.optString("conversationId")
+                    cloudConversationId = id.takeIf { it.isNotBlank() }
+                }
+                if (id.isNullOrBlank()) return@thread
+                listOf("user" to userMessage, "assistant" to assistantMessage).forEach { item ->
+                    AtlasCloudApi.request(session, JSONObject()
+                        .put("action", "append_message")
+                        .put("conversationId", id)
+                        .put("role", item.first)
+                        .put("content", item.second))
+                }
+            } catch (_: Exception) {
+                runOnUiThread { statusText.text = "ATLAS • CLOUD SYNC WILL RETRY LATER" }
+            }
+        }
+    }
+
     private fun updateAccountStatus() {
         runOnUiThread {
             val email = currentSession?.email
@@ -141,6 +220,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     user?.optString("email", email) ?: email)
                 sessionStore.save(session)
                 currentSession = session
+                loadCloudAccountData(session)
                 runOnUiThread {
                     updateAccountStatus()
                     statusText.text = "ATLAS • ACCOUNT CONNECTED"
@@ -188,6 +268,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     user?.optString("email", saved.email) ?: saved.email)
                 sessionStore.save(session)
                 currentSession = session
+                loadCloudAccountData(session)
             } catch (_: Exception) {
                 sessionStore.clear()
                 currentSession = null
@@ -1069,6 +1150,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         conversation.removeAt(0)
                     }
                 }
+                syncCompletedTurnToCloud(message, reply)
 
                 runOnUiThread {
                     showSuggestions(suggestions)
@@ -1218,6 +1300,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun saveOwnerTitle(title: String) {
         ownerTitle = title.take(32)
         ownerPreferences.edit().putString("owner_title", ownerTitle).apply()
+        saveOwnerTitleToCloud(ownerTitle)
         if (ttsReady) {
             speak(
                 if (ownerTitle.isBlank()) {
