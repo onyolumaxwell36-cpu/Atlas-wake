@@ -1016,7 +1016,70 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
         }
 
+        if ((clean.contains("shoe") || clean.contains("boot") || clean.contains("sneaker")) &&
+            (clean.contains("show") || clean.contains("display") || clean.contains("see") ||
+             clean.contains("sample") || clean.contains("find") || clean.contains("sell"))) {
+            showSampleProducts("shoes")
+            return
+        }
+
         askAtlas(command)
+    }
+
+    private fun showSampleProducts(query: String) {
+        runOnUiThread {
+            statusText.text = "ATLAS • LOADING PRODUCT GALLERY"
+            responseText.text = "Finding sample shoes..."
+            suggestionContainer.visibility = View.GONE
+            visualContainer.removeAllViews()
+            visualContainer.visibility = View.VISIBLE
+            orbView.visibility = View.GONE
+        }
+        thread {
+            var connection: HttpURLConnection? = null
+            try {
+                val url = URL("https://atlas-wake.vercel.app/api/products?q=" + Uri.encode(query))
+                connection = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 12000
+                    readTimeout = 20000
+                    setRequestProperty("Accept", "application/json")
+                }
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code !in 200..299) throw IllegalStateException("Product catalogue returned HTTP $code")
+                val data = JSONObject(body)
+                val products = data.optJSONArray("products") ?: JSONArray()
+                if (products.length() == 0) throw IllegalStateException("No sample products were found.")
+                runOnUiThread {
+                    visualContainer.removeAllViews()
+                    val gallery = AtlasProductShowcase(this@MainActivity)
+                    visualContainer.addView(
+                        gallery.createView(products),
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            0,
+                            1f
+                        )
+                    )
+                    responseText.text = "Sample shoe catalogue • ${products.length()} items"
+                    statusText.text = "ATLAS • PRODUCT GALLERY READY"
+                    speak("I have displayed ${products.length()} sample shoes. Tap any shoe to inspect it.")
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    visualContainer.removeAllViews()
+                    visualContainer.visibility = View.GONE
+                    orbView.visibility = View.VISIBLE
+                    statusText.text = "ATLAS • PRODUCT GALLERY UNAVAILABLE"
+                    responseText.text = error.message ?: "I couldn't load the sample catalogue."
+                    speak("I couldn't load the product gallery right now.")
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }
     }
 
     private fun searchGoogle(query: String) {
