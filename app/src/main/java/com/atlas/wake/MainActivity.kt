@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var responseText: TextView
     private lateinit var orbView: AtlasOrbView
     private lateinit var suggestionContainer: LinearLayout
+    private lateinit var visualContainer: LinearLayout
     private var pendingSuggestions: List<String> = emptyList()
 
     // The owner chooses this during first-run setup. It is stored locally
@@ -557,6 +558,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             ).apply {
                 topMargin = dp(5)
             }
+        )
+
+        visualContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        root.addView(
+            visualContainer,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
         )
 
         suggestionContainer = LinearLayout(this).apply {
@@ -1135,6 +1149,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "reply",
                     "I received an empty response from my server."
                 )
+                val visualPayload = json.optJSONObject("visual")
                 val suggestionsJson = json.optJSONArray("suggestions")
                 val suggestions = mutableListOf<String>()
                 if (suggestionsJson != null) {
@@ -1156,6 +1171,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 syncCompletedTurnToCloud(message, reply)
 
                 runOnUiThread {
+                    showVisualResult(visualPayload)
                     showSuggestions(suggestions)
                     speak(reply)
                 }
@@ -1171,6 +1187,63 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             } finally {
                 connection?.disconnect()
             }
+        }
+    }
+
+    private fun showVisualResult(payload: JSONObject?) {
+        visualContainer.removeAllViews()
+        if (payload == null || payload.optJSONArray("items") == null ||
+            payload.optJSONArray("items")!!.length() == 0
+        ) {
+            visualContainer.visibility = View.GONE
+            orbView.visibility = View.VISIBLE
+            return
+        }
+
+        val renderer = AtlasVisualRenderer(this) { selectedPrompt ->
+            handleCommand(selectedPrompt)
+        }
+        visualContainer.addView(
+            renderer.createView(payload),
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+        visualContainer.visibility = View.VISIBLE
+        orbView.visibility = View.GONE
+
+        if (payload.optString("mode", "inline").equals("workspace", ignoreCase = true)) {
+            val openWorkspace = TextView(this).apply {
+                text = "OPEN FULL WORKSPACE  ↗"
+                textSize = 10f
+                letterSpacing = 0.08f
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(0, 245, 145))
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(4, 34, 25))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), Color.rgb(0, 150, 92))
+                }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("ATLAS WORKSPACE")
+                        .setView(renderer.createView(payload, expanded = true))
+                        .setPositiveButton("Close", null)
+                        .show()
+                }
+            }
+            visualContainer.addView(
+                openWorkspace,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(42)
+                ).apply { topMargin = dp(4) }
+            )
         }
     }
 
