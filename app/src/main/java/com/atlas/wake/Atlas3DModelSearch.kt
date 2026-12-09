@@ -45,7 +45,12 @@ object Atlas3DModelSearch {
             val name = if (nameValue is JSONObject) nameValue.optString("en") else nameValue?.toString().orEmpty()
             val summary = model.optString("summary")
             val tagsArray = model.optJSONArray("tags") ?: JSONArray()
-            val tags = (0 until tagsArray.length()).joinToString(" ") { tagsArray.optString(it) }
+            val tagsBuilder = StringBuilder()
+            for (tagIndex in 0 until tagsArray.length()) {
+                if (tagIndex > 0) tagsBuilder.append(' ')
+                tagsBuilder.append(tagsArray.optString(tagIndex))
+            }
+            val tags = tagsBuilder.toString()
             val category = model.optString("categoryName") + " " + model.optString("category")
             val searchable = "$name $summary $tags $category".lowercase(Locale.ROOT)
             val titleSearch = name.lowercase(Locale.ROOT)
