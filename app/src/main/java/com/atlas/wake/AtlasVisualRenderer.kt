@@ -129,14 +129,117 @@ class AtlasVisualRenderer(private val context: Context, private val onAction: (S
 
     private fun diagram(root: LinearLayout, payload: JSONObject) {
         val nodes = payload.optJSONArray("nodes") ?: JSONArray()
-        val detail = text("Tap a concept to inspect it.", 11f, accent, true).apply { setPadding(0, dp(5), 0, dp(8)) }
+        if (nodes.length() == 0) {
+            root.addView(text("No diagram elements were supplied.", 12f, muted, false))
+            return
+        }
+        val detail = text("TAP A DIAGRAM NODE TO INSPECT IT", 11f, accent, true).apply {
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+        }
+        val diagram = DiagramCanvas(context, nodes) { label, description ->
+            detail.text = if (description.isBlank()) label else "$label — $description"
+        }
+        root.addView(diagram, LinearLayout.LayoutParams(-1, dp(104) * minOf(nodes.length(), 8) + dp(20)))
         root.addView(detail)
-        for (i in 0 until minOf(nodes.length(), 12)) {
-            val node = nodes.optJSONObject(i) ?: continue
-            val label = safe(node.optString("label"), "Concept ${i+1}", 70)
-            val description = safe(node.optString("description"), "", 180)
-            root.addView(button(label) { detail.text = if (description.isBlank()) label else "$label — $description" })
-            if (i < nodes.length()-1) root.addView(text("↓", 17f, accent, true).apply { gravity = Gravity.CENTER })
+    }
+
+    /** Draws a real connected flow diagram rather than presenting diagram nodes as a text list. */
+    private inner class DiagramCanvas(
+        ctx: Context,
+        private val nodes: JSONArray,
+        private val onSelect: (String, String) -> Unit
+    ) : View(ctx) {
+        private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = dp(13).toFloat()
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accent
+            strokeWidth = dp(2).toFloat()
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        private var selected = 0
+        private val count = minOf(nodes.length(), 8)
+        private val boxRects = mutableListOf<android.graphics.RectF>()
+
+        init {
+            isClickable = true
+            isFocusable = true
+            for (i in 0 until count) {
+                val node = nodes.optJSONObject(i) ?: JSONObject()
+                if (i == 0) onSelect(safe(node.optString("label"), "Concept 1", 70),
+                    safe(node.optString("description"), "", 180))
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            boxRects.clear()
+            val left = dp(16).toFloat()
+            val right = width - dp(16).toFloat()
+            val boxHeight = dp(62).toFloat()
+            val gap = dp(40).toFloat()
+            val total = count * boxHeight + max(0, count - 1) * gap
+            val start = max(dp(8).toFloat(), (height - total) / 2f)
+            val centerX = width / 2f
+
+            for (i in 0 until count) {
+                val top = start + i * (boxHeight + gap)
+                val rect = android.graphics.RectF(left, top, right, top + boxHeight)
+                boxRects.add(rect)
+
+                if (i > 0) {
+                    val previousBottom = top - gap
+                    val arrowStart = previousBottom + dp(3)
+                    val arrowEnd = top - dp(5)
+                    canvas.drawLine(centerX, arrowStart, centerX, arrowEnd, arrowPaint)
+                    canvas.drawLine(centerX, arrowEnd, centerX - dp(5), arrowEnd - dp(6), arrowPaint)
+                    canvas.drawLine(centerX, arrowEnd, centerX + dp(5), arrowEnd - dp(6), arrowPaint)
+                }
+
+                boxPaint.style = Paint.Style.FILL
+                boxPaint.color = if (i == selected) Color.rgb(0, 88, 58) else surface
+                canvas.drawRoundRect(rect, dp(13).toFloat(), dp(13).toFloat(), boxPaint)
+                boxPaint.style = Paint.Style.STROKE
+                boxPaint.strokeWidth = if (i == selected) dp(2).toFloat() else dp(1).toFloat()
+                boxPaint.color = if (i == selected) Color.WHITE else accent
+                canvas.drawRoundRect(rect, dp(13).toFloat(), dp(13).toFloat(), boxPaint)
+
+                val node = nodes.optJSONObject(i) ?: JSONObject()
+                val label = safe(node.optString("label"), "Concept ${i + 1}", 70)
+                val display = if (label.length > 28) label.take(25) + "…" else label
+                textPaint.color = Color.WHITE
+                canvas.drawText(display, centerX, top + boxHeight / 2f + dp(5), textPaint)
+                textPaint.color = accent
+                textPaint.textSize = dp(8).toFloat()
+                canvas.drawText("STEP ${i + 1}", centerX, top + dp(13).toFloat(), textPaint)
+                textPaint.textSize = dp(13).toFloat()
+            }
+        }
+
+        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+            if (event.action == android.view.MotionEvent.ACTION_UP) {
+                val index = boxRects.indexOfFirst { it.contains(event.x, event.y) }
+                if (index >= 0) {
+                    selected = index
+                    val node = nodes.optJSONObject(index) ?: JSONObject()
+                    onSelect(safe(node.optString("label"), "Concept ${index + 1}", 70),
+                        safe(node.optString("description"), "", 180))
+                    invalidate()
+                    performClick()
+                }
+                return true
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
         }
     }
 
