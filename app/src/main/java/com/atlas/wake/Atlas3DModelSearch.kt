@@ -44,7 +44,8 @@ object Atlas3DModelSearch {
             val nameValue = model.opt("name")
             val name = if (nameValue is JSONObject) nameValue.optString("en") else nameValue?.toString().orEmpty()
             val summary = model.optString("summary")
-            val tags = model.optJSONArray("tags")?.joinToString(" ") { it.toString() }.orEmpty()
+            val tagsArray = model.optJSONArray("tags") ?: JSONArray()
+            val tags = (0 until tagsArray.length()).joinToString(" ") { tagsArray.optString(it) }
             val category = model.optString("categoryName") + " " + model.optString("category")
             val searchable = "$name $summary $tags $category".lowercase(Locale.ROOT)
             val titleSearch = name.lowercase(Locale.ROOT)
@@ -56,7 +57,7 @@ object Atlas3DModelSearch {
                     searchable.contains(token) -> score += 1
                 }
             }
-            if (queryTokens.size > 1 && titleSearch.contains(queryTokens.joinToString(" "))) score += 5
+            if (queryTokens.size > 1 && queryTokens.all { titleSearch.contains(it) }) score += 5
             if (score < if (queryTokens.size == 1) 3 else maxOf(4, queryTokens.size * 2)) continue
 
             val files = model.optJSONArray("files") ?: continue
@@ -66,7 +67,9 @@ object Atlas3DModelSearch {
                     val url = file.optString("url")
                     val bytes = file.optLong("bytes", Long.MAX_VALUE)
                     val variant = file.optString("variant")
-                    if (!url.startsWith("https://grab3d.com/dl/") || bytes <= 0L || bytes > MAX_MODEL_BYTES) null
+                    val uri = runCatching { java.net.URI(url) }.getOrNull()
+                    if (uri?.scheme != "https" || uri.host != "grab3d.com" ||
+                        !uri.path.startsWith("/dl/") || bytes <= 0L || bytes > MAX_MODEL_BYTES) null
                     else Triple(file, bytes, variant)
                 }
             if (glbFiles.isEmpty()) continue
