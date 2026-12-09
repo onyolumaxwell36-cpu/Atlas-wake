@@ -1340,8 +1340,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun askAtlas(message: String) {
         val normalizedVisualCommand = message.lowercase(Locale.US)
-        val asksFor3D = (normalizedVisualCommand.contains(Regex("\\b(3d|three[- ]dimensional|holographic|hologram)\\b"))) &&
-            normalizedVisualCommand.contains(Regex("\\b(show|display|render|project|open|view|model)\\b"))
+        val explicit3D = normalizedVisualCommand.contains(Regex("\\b(3d|three[- ]dimensional|holographic|hologram)\\b"))
+        val visualVerb = normalizedVisualCommand.contains(Regex("\\b(show|display|render|project|visualize|visualise|illustrate|draw)\\b"))
+        val structuredVisual = normalizedVisualCommand.contains(Regex("\\b(chart|graph|table|matrix|mind map|flowchart|timeline)\\b"))
+        val asksFor3D = explicit3D || (visualVerb && !structuredVisual)
         if (asksFor3D) {
             val topic = Atlas3DModelSearch.extractTopic(message)
             searchAndDisplay3DModel(message, topic)
