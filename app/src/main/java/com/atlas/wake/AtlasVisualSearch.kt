@@ -88,7 +88,7 @@ object AtlasVisualSearch {
     private fun plainText(value: String): String {
         return value.replace(Regex("<[^>]*>"), " ")
             .replace("&amp;", "&")
-            .replace("&quot;", """)
+            .replace("&quot;", "\"")
             .replace("&#039;", "'")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
