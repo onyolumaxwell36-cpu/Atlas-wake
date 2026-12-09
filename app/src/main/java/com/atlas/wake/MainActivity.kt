@@ -21,6 +21,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -46,6 +47,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var orbView: AtlasOrbView
     private lateinit var suggestionContainer: LinearLayout
     private lateinit var visualContainer: LinearLayout
+    private lateinit var visualStage: FrameLayout
+    private lateinit var mainColumn: LinearLayout
+    private var visualOpen = false
     private var pendingSuggestions: List<String> = emptyList()
 
     // The owner chooses this during first-run setup. It is stored locally
@@ -468,7 +472,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val density = resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
 
-        val root = LinearLayout(this).apply {
+        val root = FrameLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(8), dp(12), dp(10))
@@ -483,6 +487,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         setContentView(root)
 
+        mainColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        mainColumn.addView(mainColumn, FrameLayout.LayoutParams(-1, -1))
+
         val title = TextView(this).apply {
             text = "ATLAS"
             textSize = 27f
@@ -491,7 +498,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             gravity = Gravity.CENTER
             letterSpacing = 0.18f
         }
-        root.addView(
+        mainColumn.addView(
             title,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -506,7 +513,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(4))
         }
-        root.addView(
+        mainColumn.addView(
             statusText,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -524,19 +531,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             isFocusable = true
             setOnClickListener { showAccountDialog() }
         }
-        root.addView(accountStatusText, LinearLayout.LayoutParams(
+        mainColumn.addView(accountStatusText, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(24)
         ))
 
-        orbView = AtlasOrbView(this)
-        root.addView(
-            orbView,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        )
+        visualStage = FrameLayout(this)
+        mainColumn.addView(visualStage, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        orbView = AtlasOrbView(this).apply {
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { if (visualOpen) closeVisualWorkspace() }
+        }
+        visualStage.addView(orbView, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+
+        visualContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        visualStage.addView(visualContainer, FrameLayout.LayoutParams(-1, -1))
 
         responseText = TextView(this).apply {
             text = "ATLAS is getting ready..."
@@ -552,7 +566,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 setStroke(dp(1), Color.rgb(0, 120, 72))
             }
         }
-        root.addView(
+        mainColumn.addView(
             responseText,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -562,25 +576,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
         )
 
-        visualContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-        }
-        root.addView(
-            visualContainer,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        )
-
         suggestionContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(2), dp(4), dp(2), 0)
             visibility = View.GONE
         }
-        root.addView(
+        mainColumn.addView(
             suggestionContainer,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -756,8 +757,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             ?.trim()
                             .orEmpty()
 
-                        if (isStopCommand(heard)) {
-                            stopAtlasSpeaking()
+                        if (heard.isNotBlank()) {
+                            if (isStopCommand(heard)) stopAtlasSpeaking() else interruptSpeechAndHandle(heard)
                         } else {
                             scheduleStopListenerRestart()
                         }
@@ -833,6 +834,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         )
     }
 
+    private fun interruptSpeechAndHandle(command: String) {
+        if (!isAtlasSpeaking || command.isBlank()) return
+        isAtlasSpeaking = false
+        mainHandler.removeCallbacks(restartStopListener)
+        stopListenerRestartPending = false
+        textToSpeech.stop()
+        destroyStopCommandListener()
+        orbView.setSpeaking(false)
+        statusText.text = "ATLAS • HEARD YOU"
+        handleCommand(command)
+    }
+
     private fun stopAtlasSpeaking() {
         if (!isAtlasSpeaking) return
 
@@ -880,6 +893,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             )
             .trim()
             .lowercase(Locale.US)
+
+        if (clean in setOf("close visual", "close the visual", "close chart", "close workspace", "close the workspace", "return to chat", "return to atlas", "back to atlas", "show orb", "hide visual")) {
+            closeVisualWorkspace()
+            speak("Returning to ATLAS.")
+            return
+        }
 
         if (selectPendingSuggestion(clean)) return
 
@@ -1268,56 +1287,41 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun showVisualResult(payload: JSONObject?) {
         visualContainer.removeAllViews()
         if (payload == null || !hasRenderableVisual(payload)) {
-            visualContainer.visibility = View.GONE
-            orbView.visibility = View.VISIBLE
+            closeVisualWorkspace()
             return
         }
-
-        val renderer = AtlasVisualRenderer(this) { selectedPrompt ->
-            handleCommand(selectedPrompt)
+        val renderer = AtlasVisualRenderer(this) { selectedPrompt -> handleCommand(selectedPrompt) }
+        val closeBar = TextView(this).apply {
+            text = "‹  CLOSE VISUAL  •  RETURN TO ATLAS"
+            textSize = 11f
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(Color.rgb(0, 245, 145))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply { setColor(Color.rgb(4, 34, 25)); cornerRadius = dp(12).toFloat(); setStroke(dp(1), Color.rgb(0, 150, 92)) }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { closeVisualWorkspace() }
         }
-        visualContainer.addView(
-            renderer.createView(payload),
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        )
+        visualContainer.addView(closeBar, LinearLayout.LayoutParams(-1, dp(44)))
+        visualContainer.addView(renderer.createView(payload, expanded = true), LinearLayout.LayoutParams(-1, 0, 1f))
+        visualOpen = true
         visualContainer.visibility = View.VISIBLE
-        orbView.visibility = View.GONE
+        orbView.visibility = View.VISIBLE
+        orbView.layoutParams = FrameLayout.LayoutParams(dp(66), dp(66), Gravity.TOP or Gravity.END).apply { topMargin = dp(8); marginEnd = dp(8) }
+        visualContainer.bringToFront()
+        orbView.bringToFront()
+        orbView.setOnClickListener { closeVisualWorkspace() }
+    }
 
-        if (payload.optString("mode", "inline").equals("workspace", ignoreCase = true)) {
-            val openWorkspace = TextView(this).apply {
-                text = "OPEN FULL WORKSPACE  ↗"
-                textSize = 10f
-                letterSpacing = 0.08f
-                gravity = Gravity.CENTER
-                setTextColor(Color.rgb(0, 245, 145))
-                setPadding(dp(10), dp(10), dp(10), dp(10))
-                background = GradientDrawable().apply {
-                    setColor(Color.rgb(4, 34, 25))
-                    cornerRadius = dp(12).toFloat()
-                    setStroke(dp(1), Color.rgb(0, 150, 92))
-                }
-                isClickable = true
-                isFocusable = true
-                setOnClickListener {
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("ATLAS WORKSPACE")
-                        .setView(renderer.createView(payload, expanded = true))
-                        .setPositiveButton("Close", null)
-                        .show()
-                }
-            }
-            visualContainer.addView(
-                openWorkspace,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    dp(42)
-                ).apply { topMargin = dp(4) }
-            )
-        }
+    private fun closeVisualWorkspace() {
+        if (!::visualContainer.isInitialized || !::orbView.isInitialized) return
+        visualOpen = false
+        visualContainer.visibility = View.GONE
+        visualContainer.removeAllViews()
+        orbView.visibility = View.VISIBLE
+        orbView.setOnClickListener(null)
+        orbView.layoutParams = FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)
+        orbView.bringToFront()
     }
 
     private fun showSuggestions(suggestions: List<String>) {
