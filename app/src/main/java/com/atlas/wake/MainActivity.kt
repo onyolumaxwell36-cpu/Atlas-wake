@@ -316,8 +316,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private val conversation = mutableListOf<ChatMessage>()
 
+    // Use the feature-branch deployment so the installed app receives the
+    // visual-intelligence backend that is being developed with this APK.
     private val atlasApiUrl =
-        "https://atlas-wake.vercel.app/api/chat"
+        "https://atlas-wake-git-feature-atlas-dynamic-interface-atlas-172e.vercel.app/api/chat"
 
     data class ChatMessage(
         val role: String,
@@ -1075,58 +1077,55 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun showSampleProducts(query: String) {
+        // Keep the sample catalogue local: a preview deployment or network
+        // hiccup must never prevent the native gallery from opening.
+        val products = JSONArray().apply {
+            put(JSONObject().apply {
+                put("name", "Red Street Runner")
+                put("category", "Sample sneaker")
+                put("description", "A bold low-top sneaker concept with a bright red finish.")
+                put("image", "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=900&auto=format&fit=crop&q=85")
+                put("gallery", JSONArray().put("https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=1200&auto=format&fit=crop&q=90").put("https://images.unsplash.com/photo-1495555961986-6d4c1ecb7be3?w=1200&auto=format&fit=crop&q=85"))
+            })
+            put(JSONObject().apply {
+                put("name", "White Everyday Trainer")
+                put("category", "Sample sneaker")
+                put("description", "A clean everyday trainer concept in a light neutral colourway.")
+                put("image", "https://images.unsplash.com/photo-1600185365483-26d7a4cc7519?w=900&auto=format&fit=crop&q=85")
+                put("gallery", JSONArray().put("https://images.unsplash.com/photo-1600185365483-26d7a4cc7519?w=1200&auto=format&fit=crop&q=90").put("https://images.unsplash.com/photo-1549298916-b41d501d3772?w=1200&auto=format&fit=crop&q=85"))
+            })
+            put(JSONObject().apply {
+                put("name", "Classic Sport Low")
+                put("category", "Sample sneaker")
+                put("description", "A sporty low-profile shoe concept for casual outfits.")
+                put("image", "https://images.unsplash.com/photo-1549298916-b41d501d3772?w=900&auto=format&fit=crop&q=85")
+                put("gallery", JSONArray().put("https://images.unsplash.com/photo-1549298916-b41d501d3772?w=1200&auto=format&fit=crop&q=90").put("https://images.unsplash.com/photo-1495555961986-6d4c1ecb7be3?w=1200&auto=format&fit=crop&q=85"))
+            })
+            put(JSONObject().apply {
+                put("name", "Casual Runner")
+                put("category", "Sample sneaker")
+                put("description", "A versatile running-inspired shoe concept.")
+                put("image", "https://images.unsplash.com/photo-1495555961986-6d4c1ecb7be3?w=900&auto=format&fit=crop&q=85")
+                put("gallery", JSONArray().put("https://images.unsplash.com/photo-1495555961986-6d4c1ecb7be3?w=1200&auto=format&fit=crop&q=90").put("https://images.unsplash.com/photo-1600185365483-26d7a4cc7519?w=1200&auto=format&fit=crop&q=85"))
+            })
+        }
         runOnUiThread {
-            statusText.text = "ATLAS • LOADING PRODUCT GALLERY"
-            responseText.text = "Finding sample shoes..."
-            suggestionContainer.visibility = View.GONE
             visualContainer.removeAllViews()
+            val gallery = AtlasProductShowcase(this@MainActivity)
+            visualContainer.addView(
+                gallery.createView(products),
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                )
+            )
+            responseText.text = "Sample shoe catalogue • ${products.length()} items"
+            statusText.text = "ATLAS • PRODUCT GALLERY READY"
+            suggestionContainer.visibility = View.GONE
             visualContainer.visibility = View.VISIBLE
             orbView.visibility = View.GONE
-        }
-        thread {
-            var connection: HttpURLConnection? = null
-            try {
-                val url = URL("https://atlas-wake-git-feature-atlas-dynamic-interface-atlas-172e.vercel.app/api/products?q=" + Uri.encode(query))
-                connection = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 12000
-                    readTimeout = 20000
-                    setRequestProperty("Accept", "application/json")
-                }
-                val code = connection.responseCode
-                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                if (code !in 200..299) throw IllegalStateException("Product catalogue returned HTTP $code")
-                val data = JSONObject(body)
-                val products = data.optJSONArray("products") ?: JSONArray()
-                if (products.length() == 0) throw IllegalStateException("No sample products were found.")
-                runOnUiThread {
-                    visualContainer.removeAllViews()
-                    val gallery = AtlasProductShowcase(this@MainActivity)
-                    visualContainer.addView(
-                        gallery.createView(products),
-                        LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            0,
-                            1f
-                        )
-                    )
-                    responseText.text = "Sample shoe catalogue • ${products.length()} items"
-                    statusText.text = "ATLAS • PRODUCT GALLERY READY"
-                    speak("I have displayed ${products.length()} sample shoes. Tap any shoe to inspect it.")
-                }
-            } catch (error: Exception) {
-                runOnUiThread {
-                    visualContainer.removeAllViews()
-                    visualContainer.visibility = View.GONE
-                    orbView.visibility = View.VISIBLE
-                    statusText.text = "ATLAS • PRODUCT GALLERY UNAVAILABLE"
-                    responseText.text = error.message ?: "I couldn't load the sample catalogue."
-                    speak("I couldn't load the product gallery right now.")
-                }
-            } finally {
-                connection?.disconnect()
-            }
+            speak("I have displayed ${products.length()} sample shoes. Tap any shoe to inspect it.")
         }
     }
 
