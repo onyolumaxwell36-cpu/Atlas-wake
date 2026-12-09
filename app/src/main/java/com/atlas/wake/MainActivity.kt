@@ -473,8 +473,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         fun dp(value: Int): Int = (value * density).toInt()
 
         val root = FrameLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
             setPadding(dp(12), dp(8), dp(12), dp(10))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -488,7 +486,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         setContentView(root)
 
         mainColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
-        mainColumn.addView(mainColumn, FrameLayout.LayoutParams(-1, -1))
+        root.addView(mainColumn, FrameLayout.LayoutParams(-1, -1))
 
         val title = TextView(this).apply {
             text = "ATLAS"
