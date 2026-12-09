@@ -15,6 +15,7 @@ import android.widget.CheckBox
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ImageView
+import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
@@ -62,18 +63,16 @@ class AtlasVisualRenderer(private val context: Context, private val onAction: (S
     }
 
 
-    /** Displays actual retrieved reference images, with source and licence attribution. */
+    /** Presents retrieved reference images in an ATLAS holographic-style projection frame. */
     private fun imageGallery(root: LinearLayout, payload: JSONObject, expanded: Boolean) {
         val images = payload.optJSONArray("images") ?: JSONArray()
         if (images.length() == 0) {
             root.addView(text("No reference images were found for this subject.", 12f, muted, false))
             return
         }
-
-        root.addView(text("REFERENCE IMAGE GALLERY", 9f, accent, true).apply {
-            setPadding(0, dp(4), 0, dp(8))
+        root.addView(text("HOLOGRAPHIC VISUAL PROJECTION", 10f, Color.rgb(73, 238, 255), true).apply {
+            setPadding(0, dp(5), 0, dp(9))
         })
-
         for (index in 0 until minOf(images.length(), if (expanded) 6 else 3)) {
             val item = images.optJSONObject(index) ?: continue
             val title = safe(item.optString("title"), "Reference image " + (index + 1), 110)
@@ -81,40 +80,64 @@ class AtlasVisualRenderer(private val context: Context, private val onAction: (S
             val imageUrl = safe(item.optString("image"), "", 1200)
             val sourceUrl = safe(item.optString("source"), "", 1200)
             val license = safe(item.optString("license"), "See source page", 80)
-
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(9), dp(9), dp(9), dp(9))
-                background = rounded(surface, Color.rgb(0, 120, 82), 14)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.rgb(3, 20, 38), Color.rgb(2, 43, 57), Color.rgb(3, 17, 34))).apply {
+                    cornerRadius = dp(16).toFloat()
+                    setStroke(dp(1), Color.rgb(0, 205, 235))
+                }
+                elevation = dp(5).toFloat()
             }
-            card.addView(text(title, 13f, Color.WHITE, true).apply {
-                setPadding(dp(2), dp(2), dp(2), dp(7))
+            val header = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            header.addView(text("◈  ATLAS HOLO-FEED", 9f, Color.rgb(67, 238, 255), true),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            header.addView(text("PROJECTION 0" + (index + 1), 8f, Color.rgb(123, 194, 220), true))
+            card.addView(header)
+            card.addView(text(title, 14f, Color.WHITE, true).apply {
+                setPadding(dp(2), dp(8), dp(2), dp(8))
             })
-
+            val stage = FrameLayout(context).apply {
+                background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.rgb(0, 13, 28), Color.rgb(0, 38, 54), Color.rgb(0, 10, 24))).apply {
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), Color.rgb(0, 185, 220))
+                }
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            }
             val picture = ImageView(context).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 adjustViewBounds = true
-                minimumHeight = dp(if (expanded) 210 else 170)
-                setBackgroundColor(Color.rgb(1, 14, 12))
+                minimumHeight = dp(if (expanded) 230 else 185)
+                setBackgroundColor(Color.rgb(0, 10, 22))
                 contentDescription = title
             }
-            card.addView(picture, LinearLayout.LayoutParams(-1, dp(if (expanded) 250 else 190)))
-            card.addView(text(if (description.isBlank()) "Reference image" else description, 10f, muted, false)
-                .apply { setPadding(dp(2), dp(7), dp(2), dp(3)) })
-            card.addView(text("Source: Wikimedia Commons  •  Licence: " + license, 9f, accent, false)
-                .apply { setPadding(dp(2), dp(3), dp(2), dp(2)) })
-
-            if (sourceUrl.startsWith("https://")) {
-                card.setOnClickListener {
-                    try {
-                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(sourceUrl))
-                        context.startActivity(intent)
-                    } catch (_: Exception) { }
-                }
+            stage.addView(picture, FrameLayout.LayoutParams(-1, -1))
+            stage.addView(HologramOverlay(context), FrameLayout.LayoutParams(-1, -1))
+            card.addView(stage, LinearLayout.LayoutParams(-1, dp(if (expanded) 290 else 225)))
+            card.addView(text("LIVE REFERENCE  •  HOLOGRAPHIC DISPLAY", 8f,
+                Color.rgb(65, 224, 255), true).apply {
+                setPadding(dp(2), dp(7), dp(2), dp(2))
+            })
+            if (description.isNotBlank()) card.addView(text(description, 10f,
+                Color.rgb(185, 213, 226), false).apply {
+                setPadding(dp(2), dp(5), dp(2), dp(3))
+            })
+            card.addView(text("Source: Wikimedia Commons  •  Licence: " + license, 9f,
+                Color.rgb(85, 213, 232), false).apply {
+                setPadding(dp(2), dp(5), dp(2), dp(2))
+            })
+            if (sourceUrl.startsWith("https://")) card.setOnClickListener {
+                try {
+                    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(sourceUrl))
+                    context.startActivity(intent)
+                } catch (_: Exception) { }
             }
-
-            root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-
+            root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(13) })
             if (imageUrl.startsWith("https://")) {
                 thread {
                     var connection: HttpURLConnection? = null
@@ -138,10 +161,11 @@ class AtlasVisualRenderer(private val context: Context, private val onAction: (S
                                     setImageBitmap(bitmap)
                                     scaleType = ImageView.ScaleType.FIT_CENTER
                                     adjustViewBounds = true
+                                    setBackgroundColor(Color.rgb(0, 10, 22))
                                     setPadding(dp(8), dp(8), dp(8), dp(8))
                                 }
                                 AlertDialog.Builder(context)
-                                    .setTitle(title)
+                                    .setTitle("ATLAS HOLOGRAPHIC INSPECTION")
                                     .setView(enlarged)
                                     .setPositiveButton("Close", null)
                                     .show()
@@ -153,6 +177,48 @@ class AtlasVisualRenderer(private val context: Context, private val onAction: (S
                     }
                 }
             }
+        }
+    }
+
+    /** Draws a cyan projection grid, scan lines and HUD corner markers over each image. */
+    private inner class HologramOverlay(ctx: Context) : View(ctx) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(1).toFloat()
+            paint.color = Color.argb(42, 67, 229, 255)
+            val gap = dp(12).toFloat()
+            var y = gap
+            while (y < h) {
+                canvas.drawLine(0f, y, w, y, paint)
+                y += gap
+            }
+            paint.color = Color.argb(95, 65, 232, 255)
+            paint.strokeWidth = dp(2).toFloat()
+            val corner = dp(17).toFloat()
+            val inset = dp(7).toFloat()
+            canvas.drawLine(inset, inset, inset + corner, inset, paint)
+            canvas.drawLine(inset, inset, inset, inset + corner, paint)
+            canvas.drawLine(w - inset, inset, w - inset - corner, inset, paint)
+            canvas.drawLine(w - inset, inset, w - inset, inset + corner, paint)
+            canvas.drawLine(inset, h - inset, inset + corner, h - inset, paint)
+            canvas.drawLine(inset, h - inset, inset, h - inset - corner, paint)
+            canvas.drawLine(w - inset, h - inset, w - inset - corner, h - inset, paint)
+            canvas.drawLine(w - inset, h - inset, w - inset, h - inset - corner, paint)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(190, 3, 24, 42)
+            canvas.drawRoundRect(dp(12).toFloat(), h - dp(27).toFloat(),
+                dp(112).toFloat(), h - dp(9).toFloat(), dp(5).toFloat(), dp(5).toFloat(), paint)
+            paint.color = Color.rgb(80, 235, 255)
+            paint.textSize = dp(8).toFloat()
+            paint.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            canvas.drawText("ATLAS  •  HOLO", dp(18).toFloat(), h - dp(15).toFloat(), paint)
+            paint.color = Color.argb(150, 80, 235, 255)
+            canvas.drawCircle(w - dp(16).toFloat(), dp(16).toFloat(), dp(3).toFloat(), paint)
         }
     }
 
