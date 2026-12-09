@@ -1042,7 +1042,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun showCustomOwnerTitleDialog() {
         val titleInput = EditText(this).apply {
             hint = "Enter a title or preferred form of address"
-            singleLine = true
+            setSingleLine(true)
             setText(ownerTitle)
             setSelection(text.length)
         }
