@@ -1295,6 +1295,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     // ---------------------------------------------------------
 
     private fun askAtlas(message: String) {
+        val normalizedVisualCommand = message.lowercase(Locale.US)
+        if ((normalizedVisualCommand.contains("3d") || normalizedVisualCommand.contains("three dimensional")) &&
+            (normalizedVisualCommand.contains("display") || normalizedVisualCommand.contains("show") ||
+             normalizedVisualCommand.contains("model") || normalizedVisualCommand.contains("hologram"))) {
+            val modelPayload = JSONObject()
+                .put("mode", "workspace")
+                .put("type", "model3d")
+                .put("title", "Interactive 3D Sample Object")
+                .put("subtitle", "Drag to rotate • Pinch to zoom")
+                .put("modelUrl", "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/ToyCar/glTF-Binary/ToyCar.glb")
+            runOnUiThread {
+                responseText.text = "Preparing a real 3D model in the holographic workspace..."
+                statusText.text = "ATLAS • LOADING 3D MODEL"
+                showVisualResult(modelPayload)
+                speak("Loading a real interactive 3D model. Drag to rotate and pinch to zoom.")
+            }
+            return
+        }
+
         // Explicit visual requests first try to retrieve real reference images.
         // Existing native diagrams remain available as a fallback when search has no match.
         val localVisual = createFallbackVisual(message)
@@ -1459,6 +1478,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             "chart" -> (payload.optJSONArray("labels")?.length() ?: 0) > 0 && (payload.optJSONArray("values")?.length() ?: 0) > 0
             "diagram" -> (payload.optJSONArray("nodes")?.length() ?: 0) > 0
             "imagegallery" -> (payload.optJSONArray("images")?.length() ?: 0) > 0
+            "model3d" -> payload.optString("modelUrl").startsWith("https://")
             else -> (payload.optJSONArray("items")?.length() ?: 0) > 0
         }
     }
@@ -1506,6 +1526,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "${labels.optString(i)}: ${values.optString(i)}"
                 }
             }
+            "model3d" -> listOf("Interactive 3D model. Drag to rotate and pinch to zoom.")
             "imagegallery" -> {
                 val images = payload.optJSONArray("images") ?: JSONArray()
                 (0 until minOf(images.length(), 20)).map { i ->
