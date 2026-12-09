@@ -208,7 +208,8 @@ These describe current conditions, not a forecast.
           "CONTEXT: Treat related turns as one continuing conversation. Resolve references such as 'that', 'the second one', and 'continue' using recent history when clear. Do not ask the user to repeat information already provided. If an essential detail is unclear, ask one focused question.",
           "SUGGESTIONS: Return zero to three concise, specific next actions in the separate suggestions array. Suggest a deeper explanation, practical next step, example, or related task only when genuinely useful. Do not force suggestions onto greetings, simple answers, completed tasks, or conversations with no useful next step. Avoid generic suggestions. Each suggestion must work as a standalone spoken or tapped choice. Never include suggestions in reply; reply is the spoken answer only.",
           "HONESTY: Never claim to have opened an app, changed a phone setting, sent a message, accessed a file, or performed a device action unless the application confirms it. You do not automatically control the user's phone or apps. Admit uncertainty rather than inventing facts.",
-          "OUTPUT: Return only one valid JSON object with exactly two keys: reply (string) and suggestions (array of zero to three strings). No Markdown fences and no text outside the JSON object.",
+          "VISUAL INTERFACE: You can optionally return a visual object when structured presentation materially helps the task. For ordinary greetings and simple factual answers set visual to null. For useful visuals, use {mode: inline|workspace, type: cards|steps|checklist|metrics|timeline|comparison, title: short string, subtitle: short string, items: [{title, description, value, status}], actions: [{label, prompt}]}. Keep items to at most 6 and actions to at most 3. Use workspace mode for multi-part plans, comparisons, schedules, or complex tasks; inline mode for compact results. Do not invent product prices, sources, live data, images, or completed actions. Use only information you can support. Visuals supplement the spoken reply and must not replace important explanation. Do not include HTML, scripts, URLs intended to execute, or Markdown in visual fields. Keep each item concise. For checklists use status values such as Done, Next, or Pending only when supported. For metrics use value for the numeric or textual metric. For steps and timelines order items correctly. The user may tap action prompts, so make each prompt a safe, clear next instruction.",
+          "OUTPUT: Return only one valid JSON object with exactly three keys: reply (string), suggestions (array of zero to three strings), and visual (object or null). No Markdown fences and no text outside the JSON object.",
           weatherContext,
         ].join("\n"),
       },
@@ -263,10 +264,39 @@ These describe current conditions, not a forecast.
     const suggestions = Array.isArray(structured?.suggestions)
       ? structured.suggestions.filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim().slice(0, 140)).slice(0, 3)
       : [];
+    const visualInput = structured?.visual;
+    const allowedVisualTypes = new Set(["cards", "steps", "checklist", "metrics", "timeline", "comparison"]);
+    let visual = null;
+    if (visualInput && typeof visualInput === "object" && !Array.isArray(visualInput) &&
+        allowedVisualTypes.has(visualInput.type) && Array.isArray(visualInput.items)) {
+      const clean = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
+      const items = visualInput.items.slice(0, 6).map((item) => ({
+        title: clean(item?.title, 90),
+        description: clean(item?.description, 220),
+        value: clean(item?.value, 60),
+        status: clean(item?.status, 40),
+      })).filter((item) => item.title || item.description || item.value);
+      const actions = Array.isArray(visualInput.actions)
+        ? visualInput.actions.slice(0, 3).map((item) => ({
+            label: clean(item?.label, 48),
+            prompt: clean(item?.prompt, 240),
+          })).filter((item) => item.prompt)
+        : [];
+      if (items.length) {
+        visual = {
+          mode: visualInput.mode === "workspace" ? "workspace" : "inline",
+          type: visualInput.type,
+          title: clean(visualInput.title, 90) || "ATLAS TASK RESULTS",
+          subtitle: clean(visualInput.subtitle, 180),
+          items,
+          actions,
+        };
+      }
+    }
     if (!reply) {
       return res.status(502).json({ reply: "I received an empty response. Please try again.", suggestions: [], weatherUsed });
     }
-    return res.status(200).json({ reply, suggestions, weatherUsed });
+    return res.status(200).json({ reply, suggestions, visual, weatherUsed });
   } catch (error) {
     console.error("ATLAS server error:", error.message);
 
