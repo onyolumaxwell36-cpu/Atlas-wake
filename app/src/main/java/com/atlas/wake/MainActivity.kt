@@ -1255,11 +1255,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun hasRenderableVisual(payload: JSONObject): Boolean {
+        return when (payload.optString("type")) {
+            "matrix" -> (payload.optJSONArray("rows")?.length() ?: 0) > 0
+            "table" -> (payload.optJSONArray("headers")?.length() ?: 0) > 0 && (payload.optJSONArray("rows")?.length() ?: 0) > 0
+            "chart" -> (payload.optJSONArray("labels")?.length() ?: 0) > 0 && (payload.optJSONArray("values")?.length() ?: 0) > 0
+            "diagram" -> (payload.optJSONArray("nodes")?.length() ?: 0) > 0
+            else -> (payload.optJSONArray("items")?.length() ?: 0) > 0
+        }
+    }
+
     private fun showVisualResult(payload: JSONObject?) {
         visualContainer.removeAllViews()
-        if (payload == null || payload.optJSONArray("items") == null ||
-            payload.optJSONArray("items")!!.length() == 0
-        ) {
+        if (payload == null || !hasRenderableVisual(payload)) {
             visualContainer.visibility = View.GONE
             orbView.visibility = View.VISIBLE
             return
