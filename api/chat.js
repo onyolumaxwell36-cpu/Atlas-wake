@@ -226,7 +226,7 @@ These describe current conditions, not a forecast.
         : "",
       "OUTPUT: Return only one valid JSON object with exactly two keys: reply (string) and suggestions (array of zero to three strings). No Markdown fences and no text outside the JSON object.",
       weatherContext,
-    ].join("\\n");
+    ].join("\n");
 
     const userContent = hasImage
       ? [
