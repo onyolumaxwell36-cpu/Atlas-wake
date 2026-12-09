@@ -50,6 +50,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var visualStage: FrameLayout
     private lateinit var mainColumn: LinearLayout
     private var visualOpen = false
+    private var activeVisualPayload: JSONObject? = null
+    private var visualVoiceIndex = 0
+    private var lastVisualVoiceText = ""
     private var pendingSuggestions: List<String> = emptyList()
 
     // The owner chooses this during first-run setup. It is stored locally
@@ -911,6 +914,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             return
         }
 
+        if (handleVisualVoiceCommand(clean)) return
+
         if (selectPendingSuggestion(clean)) return
 
         if (clean.isBlank()) {
@@ -1296,6 +1301,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun showVisualResult(payload: JSONObject?) {
+        activeVisualPayload = payload
+        visualVoiceIndex = 0
+        lastVisualVoiceText = ""
         visualContainer.removeAllViews()
         if (payload == null || !hasRenderableVisual(payload)) {
             closeVisualWorkspace()
@@ -1324,9 +1332,107 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         orbView.setOnClickListener { closeVisualWorkspace() }
     }
 
+
+    // Voice-first controls for the currently displayed visual.
+    private fun visualVoiceItems(payload: JSONObject): List<String> {
+        return when (payload.optString("type").lowercase(Locale.US)) {
+            "chart" -> {
+                val labels = payload.optJSONArray("labels") ?: JSONArray()
+                val values = payload.optJSONArray("values") ?: JSONArray()
+                (0 until minOf(labels.length(), values.length(), 20)).map { i ->
+                    "${labels.optString(i)}: ${values.optString(i)}"
+                }
+            }
+            "diagram" -> {
+                val nodes = payload.optJSONArray("nodes") ?: JSONArray()
+                (0 until minOf(nodes.length(), 20)).map { i ->
+                    val node = nodes.optJSONObject(i) ?: JSONObject()
+                    val label = node.optString("label", "Concept ${i + 1}")
+                    val description = node.optString("description")
+                    if (description.isBlank()) label else "$label. $description"
+                }
+            }
+            "table", "matrix" -> {
+                val rows = payload.optJSONArray("rows") ?: JSONArray()
+                (0 until minOf(rows.length(), 20)).map { i ->
+                    val row = rows.optJSONArray(i)
+                    if (row != null) (0 until minOf(row.length(), 8)).joinToString(", ") { j -> row.optString(j) }
+                    else rows.optString(i)
+                }
+            }
+            else -> {
+                val items = payload.optJSONArray("items") ?: JSONArray()
+                (0 until minOf(items.length(), 20)).map { i ->
+                    val item = items.optJSONObject(i) ?: JSONObject()
+                    val title = item.optString("title", "Item ${i + 1}")
+                    val value = item.optString("value")
+                    val description = item.optString("description")
+                    listOf(title, value, description).filter { it.isNotBlank() }.joinToString(". ")
+                }
+            }
+        }
+    }
+
+    private fun handleVisualVoiceCommand(command: String): Boolean {
+        if (!visualOpen) return false
+        val payload = activeVisualPayload ?: return false
+        val normalized = command.lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val items = visualVoiceItems(payload)
+        if (items.isEmpty()) return false
+
+        if (normalized in setOf("read visual", "read this visual", "read the visual", "describe visual",
+                "describe this visual", "explain visual", "explain this visual", "read chart", "describe chart")) {
+            val title = payload.optString("title", "this visual")
+            visualVoiceIndex = 0
+            val overview = payload.optString("subtitle").takeIf { it.isNotBlank() }
+            speak(buildString {
+                append(title).append(". ")
+                if (overview != null) append(overview).append(". ")
+                append("There are ").append(items.size).append(" entries. ")
+                append(items.take(3).joinToString(". "))
+                if (items.size > 3) append(". Say next item to continue.")
+            })
+            return true
+        }
+
+        if (normalized in setOf("next", "next item", "read next", "next entry", "continue reading")) {
+            visualVoiceIndex = (visualVoiceIndex + 1).coerceAtMost(items.lastIndex)
+            lastVisualVoiceText = items[visualVoiceIndex]
+            speak("Item ${visualVoiceIndex + 1} of ${items.size}. ${lastVisualVoiceText}")
+            return true
+        }
+        if (normalized in setOf("previous", "previous item", "go back", "read previous")) {
+            visualVoiceIndex = (visualVoiceIndex - 1).coerceAtLeast(0)
+            lastVisualVoiceText = items[visualVoiceIndex]
+            speak("Item ${visualVoiceIndex + 1} of ${items.size}. ${lastVisualVoiceText}")
+            return true
+        }
+        if (normalized in setOf("repeat", "repeat that", "read that again")) {
+            speak(lastVisualVoiceText.ifBlank { items[visualVoiceIndex.coerceIn(items.indices)] })
+            return true
+        }
+        val numberWords = mapOf("one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
+            "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10)
+        val match = Regex("^(?:read |explain |open )?(?:item |entry |number )?(\\d+|one|two|three|four|five|six|seven|eight|nine|ten)$").matchEntire(normalized)
+        val requested = match?.groupValues?.get(1)?.let { it.toIntOrNull() ?: numberWords[it] }
+        if (requested != null && requested in 1..items.size) {
+            visualVoiceIndex = requested - 1
+            lastVisualVoiceText = items[visualVoiceIndex]
+            speak("Item $requested of ${items.size}. ${lastVisualVoiceText}")
+            return true
+        }
+        return false
+    }
+
     private fun closeVisualWorkspace() {
         if (!::visualContainer.isInitialized || !::orbView.isInitialized) return
         visualOpen = false
+        activeVisualPayload = null
+        visualVoiceIndex = 0
+        lastVisualVoiceText = ""
         visualContainer.visibility = View.GONE
         visualContainer.removeAllViews()
         orbView.visibility = View.VISIBLE
