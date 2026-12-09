@@ -1264,6 +1264,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     // ---------------------------------------------------------
 
     private fun askAtlas(message: String) {
+        // Explicit display requests must not depend on the chat server being
+        // available. Render the local visual immediately, before any network call.
+        val localVisual = createFallbackVisual(message)
+        if (localVisual != null) {
+            val localReply = "Here is the visual you requested. You can tap the diagram elements to explore them."
+            synchronized(conversation) {
+                conversation.add(ChatMessage("user", message))
+                conversation.add(ChatMessage("assistant", localReply))
+                while (conversation.size > 20) conversation.removeAt(0)
+            }
+            syncCompletedTurnToCloud(message, localReply)
+            runOnUiThread {
+                responseText.text = localReply
+                statusText.text = "ATLAS • VISUAL READY"
+                showVisualResult(localVisual)
+                speak(localReply)
+            }
+            return
+        }
+
         runOnUiThread {
             statusText.text = "ATLAS • THINKING"
             responseText.text = "Processing your request..."
