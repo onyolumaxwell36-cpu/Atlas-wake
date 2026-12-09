@@ -1294,23 +1294,57 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     // GROQ BACKEND
     // ---------------------------------------------------------
 
+    private fun searchAndDisplay3DModel(originalCommand: String, topic: String) {
+        runOnUiThread {
+            statusText.text = "ATLAS • SEARCHING 3D LIBRARY"
+            responseText.text = "Searching for a suitable 3D model..."
+        }
+        thread {
+            val modelPayload = Atlas3DModelSearch.search(topic)
+            val displayedPayload: JSONObject
+            val reply: String
+            if (modelPayload != null) {
+                displayedPayload = modelPayload
+                reply = "I found a 3D model of ${modelPayload.optString("title", topic)}. Drag it to rotate and pinch to zoom."
+            } else {
+                val imagePayload = AtlasVisualSearch.search(topic)
+                displayedPayload = imagePayload ?: createFallbackVisual(originalCommand) ?: JSONObject()
+                    .put("mode", "workspace")
+                    .put("type", "cards")
+                    .put("title", topic.replaceFirstChar { it.uppercase(Locale.ROOT) })
+                    .put("subtitle", "No compatible 3D model or reference image was found.")
+                    .put("items", JSONArray().put(JSONObject()
+                        .put("title", "3D model unavailable")
+                        .put("description", "ATLAS could not find a compatible model for this subject. Try a more specific object name.")))
+                reply = if (imagePayload != null) {
+                    "I couldn't find a compatible 3D model, so I displayed reference images instead."
+                } else {
+                    "I couldn't find a compatible 3D model for that subject. I've shown an alternative visual where possible."
+                }
+            }
+
+            synchronized(conversation) {
+                conversation.add(ChatMessage("user", originalCommand))
+                conversation.add(ChatMessage("assistant", reply))
+                while (conversation.size > 20) conversation.removeAt(0)
+            }
+            syncCompletedTurnToCloud(originalCommand, reply)
+
+            runOnUiThread {
+                statusText.text = if (modelPayload != null) "ATLAS • 3D MODEL READY" else "ATLAS • VISUAL FALLBACK"
+                showVisualResult(displayedPayload)
+                speak(reply)
+            }
+        }
+    }
+
     private fun askAtlas(message: String) {
         val normalizedVisualCommand = message.lowercase(Locale.US)
-        if ((normalizedVisualCommand.contains("3d") || normalizedVisualCommand.contains("three dimensional")) &&
-            (normalizedVisualCommand.contains("display") || normalizedVisualCommand.contains("show") ||
-             normalizedVisualCommand.contains("model") || normalizedVisualCommand.contains("hologram"))) {
-            val modelPayload = JSONObject()
-                .put("mode", "workspace")
-                .put("type", "model3d")
-                .put("title", "Interactive 3D Sample Object")
-                .put("subtitle", "Drag to rotate • Pinch to zoom")
-                .put("modelUrl", "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/ToyCar/glTF-Binary/ToyCar.glb")
-            runOnUiThread {
-                responseText.text = "Preparing a real 3D model in the holographic workspace..."
-                statusText.text = "ATLAS • LOADING 3D MODEL"
-                showVisualResult(modelPayload)
-                speak("Loading a real interactive 3D model. Drag to rotate and pinch to zoom.")
-            }
+        val asksFor3D = (normalizedVisualCommand.contains(Regex("\\b(3d|three[- ]dimensional|holographic|hologram)\\b"))) &&
+            normalizedVisualCommand.contains(Regex("\\b(show|display|render|project|open|view|model)\\b"))
+        if (asksFor3D) {
+            val topic = Atlas3DModelSearch.extractTopic(message)
+            searchAndDisplay3DModel(message, topic)
             return
         }
 
