@@ -22,7 +22,7 @@ export default async function handler(req, res) {
     signup: "/auth/v1/signup",
     signin: "/auth/v1/token?grant_type=password",
     refresh: "/auth/v1/token?grant_type=refresh_token",
-    signout: "/auth/v1/logout",
+    signout: "/auth/v1/logout?scope=local",
   };
 
   if (!routes[action]) {
