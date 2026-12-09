@@ -1134,6 +1134,37 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
      * structured visual payload. This keeps explicit display requests from
      * degrading into speech-only answers.
      */
+
+    private fun searchAndDisplayVisual(message: String, fallback: JSONObject) {
+        runOnUiThread {
+            statusText.text = "ATLAS • FINDING VISUAL REFERENCES"
+            responseText.text = "Searching for actual illustrations and reference images..."
+        }
+        thread {
+            val imagePayload = AtlasVisualSearch.search(message)
+            val displayed = imagePayload ?: fallback
+            val reply = if (imagePayload != null) {
+                "I found reference images for your topic. Tap an image to inspect it or open its source."
+            } else {
+                "I couldn't find a suitable reference image right now, so I displayed the available topic schematic instead."
+            }
+
+            synchronized(conversation) {
+                conversation.add(ChatMessage("user", message))
+                conversation.add(ChatMessage("assistant", reply))
+                while (conversation.size > 20) conversation.removeAt(0)
+            }
+            syncCompletedTurnToCloud(message, reply)
+
+            runOnUiThread {
+                responseText.text = reply
+                statusText.text = if (imagePayload != null) "ATLAS • VISUAL GALLERY READY" else "ATLAS • SCHEMATIC FALLBACK"
+                showVisualResult(displayed)
+                speak(reply)
+            }
+        }
+    }
+
     private fun createFallbackVisual(command: String): JSONObject? {
         val text = command.lowercase(Locale.ROOT)
         val wantsVisual = listOf("show", "display", "draw", "diagram", "visualize",
@@ -1264,23 +1295,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     // ---------------------------------------------------------
 
     private fun askAtlas(message: String) {
-        // Explicit display requests must not depend on the chat server being
-        // available. Render the local visual immediately, before any network call.
+        // Explicit visual requests first try to retrieve real reference images.
+        // Existing native diagrams remain available as a fallback when search has no match.
         val localVisual = createFallbackVisual(message)
         if (localVisual != null) {
-            val localReply = "Here is the visual you requested. You can tap the diagram elements to explore them."
-            synchronized(conversation) {
-                conversation.add(ChatMessage("user", message))
-                conversation.add(ChatMessage("assistant", localReply))
-                while (conversation.size > 20) conversation.removeAt(0)
-            }
-            syncCompletedTurnToCloud(message, localReply)
-            runOnUiThread {
-                responseText.text = localReply
-                statusText.text = "ATLAS • VISUAL READY"
-                showVisualResult(localVisual)
-                speak(localReply)
-            }
+            searchAndDisplayVisual(message, localVisual)
             return
         }
 
@@ -1439,6 +1458,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             "table" -> (payload.optJSONArray("headers")?.length() ?: 0) > 0 && (payload.optJSONArray("rows")?.length() ?: 0) > 0
             "chart" -> (payload.optJSONArray("labels")?.length() ?: 0) > 0 && (payload.optJSONArray("values")?.length() ?: 0) > 0
             "diagram" -> (payload.optJSONArray("nodes")?.length() ?: 0) > 0
+            "imagegallery" -> (payload.optJSONArray("images")?.length() ?: 0) > 0
             else -> (payload.optJSONArray("items")?.length() ?: 0) > 0
         }
     }
@@ -1484,6 +1504,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val values = payload.optJSONArray("values") ?: JSONArray()
                 (0 until minOf(labels.length(), values.length(), 20)).map { i ->
                     "${labels.optString(i)}: ${values.optString(i)}"
+                }
+            }
+            "imagegallery" -> {
+                val images = payload.optJSONArray("images") ?: JSONArray()
+                (0 until minOf(images.length(), 20)).map { i ->
+                    val image = images.optJSONObject(i) ?: JSONObject()
+                    val title = image.optString("title", "Reference image " + (i + 1))
+                    val description = image.optString("description")
+                    if (description.isBlank()) title else title + ". " + description
                 }
             }
             "diagram" -> {
