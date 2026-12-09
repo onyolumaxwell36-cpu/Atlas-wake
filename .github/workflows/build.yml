@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - main
+      - feature/supabase-cloud-auth
 
 jobs:
   build:
