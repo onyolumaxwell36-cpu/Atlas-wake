@@ -99,3 +99,28 @@ object AtlasAccountApi {
         } finally { connection.disconnect() }
     }
 }
+
+object AtlasCloudApi {
+    private const val ENDPOINT = "https://atlas-wake.vercel.app/api/cloud"
+
+    fun request(session: AtlasSession, payload: JSONObject): JSONObject {
+        val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15000
+            readTimeout = 20000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Authorization", "Bearer ${session.accessToken}")
+        }
+        try {
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val result = JSONObject(stream?.bufferedReader()?.use { it.readText() }.orEmpty().ifBlank { "{}" })
+            if (code !in 200..299) throw IllegalStateException(
+                result.optString("error", "Cloud sync failed (HTTP $code)."))
+            return result
+        } finally { connection.disconnect() }
+    }
+}
