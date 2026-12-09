@@ -2,6 +2,7 @@
 package com.atlas.wake
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -20,6 +21,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.View
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -42,6 +44,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var orbView: AtlasOrbView
     private lateinit var suggestionContainer: LinearLayout
     private var pendingSuggestions: List<String> = emptyList()
+
+    // The owner chooses this during first-run setup. It is stored locally
+    // so each ATLAS installation can use its owner's preferred form of address.
+    private val ownerPreferences by lazy {
+        getSharedPreferences("atlas_owner_profile", MODE_PRIVATE)
+    }
+    private var ownerTitle: String = ""
+    private var ownerSetupDialogVisible = false
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var stopSpeechRecognizer: SpeechRecognizer? = null
@@ -616,7 +626,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (selectPendingSuggestion(clean)) return
 
         if (clean.isBlank()) {
-            speak("Yes, I'm listening.")
+            speak("Yes${ownerAddressSuffix()}. I'm listening.")
+            return
+        }
+
+        if (clean in setOf(
+                "change how you address me",
+                "change how you call me",
+                "change my title",
+                "set my title"
+            )
+        ) {
+            showOwnerTitleSetup()
             return
         }
 
@@ -640,7 +661,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 "good afternoon",
                 "good evening"
             ) -> {
-                speak("Hello! I'm ATLAS. How can I help you?")
+                speak("Hello${ownerAddressSuffix()}. I'm ATLAS. How can I help you?")
                 return
             }
 
@@ -820,6 +841,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val requestBody = JSONObject().apply {
                     put("message", message)
                     put("history", history)
+                    put("ownerTitle", ownerTitle)
                 }
 
                 connection.outputStream.use { output ->
@@ -991,6 +1013,64 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return true
     }
 
+    private fun ownerAddressSuffix(): String =
+        ownerTitle.trim().takeIf { it.isNotEmpty() }?.let { ", $it" }.orEmpty()
+
+    private fun showOwnerTitleSetup() {
+        if (ownerSetupDialogVisible || isFinishing) return
+        ownerSetupDialogVisible = true
+
+        val choices = arrayOf("Sir", "Ma'am", "No title", "Custom title")
+        AlertDialog.Builder(this)
+            .setTitle("Personalize ATLAS")
+            .setMessage("How should ATLAS address its owner?")
+            .setItems(choices) { _, which ->
+                ownerSetupDialogVisible = false
+                when (which) {
+                    0 -> saveOwnerTitle("Sir")
+                    1 -> saveOwnerTitle("Ma'am")
+                    2 -> saveOwnerTitle("")
+                    3 -> showCustomOwnerTitleDialog()
+                }
+            }
+            .setOnCancelListener {
+                ownerSetupDialogVisible = false
+            }
+            .show()
+    }
+
+    private fun showCustomOwnerTitleDialog() {
+        val titleInput = EditText(this).apply {
+            hint = "Enter a title or preferred form of address"
+            setSingleLine(true)
+            setText(ownerTitle)
+            setSelection(text.length)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Custom form of address")
+            .setView(titleInput)
+            .setPositiveButton("Save") { _, _ ->
+                saveOwnerTitle(titleInput.text.toString().trim())
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun saveOwnerTitle(title: String) {
+        ownerTitle = title.take(32)
+        ownerPreferences.edit().putString("owner_title", ownerTitle).apply()
+        if (ttsReady) {
+            speak(
+                if (ownerTitle.isBlank()) {
+                    "Understood. I'll address you without a title."
+                } else {
+                    "Understood${ownerAddressSuffix()}. I'll address you that way."
+                }
+            )
+        }
+    }
+
     // ---------------------------------------------------------
     // TEXT TO SPEECH
     // ---------------------------------------------------------
@@ -1048,7 +1128,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             runOnUiThread {
                 if (ttsReady) {
                     statusText.text = "ATLAS • ONLINE"
-                    speak("ATLAS online.")
+                    if (ownerPreferences.contains("owner_title")) {
+                        ownerTitle = ownerPreferences.getString("owner_title", "").orEmpty()
+                        speak("ATLAS online${ownerAddressSuffix()}.")
+                    } else {
+                        showOwnerTitleSetup()
+                    }
                 } else {
                     statusText.text = "ATLAS • VOICE UNAVAILABLE"
                     responseText.text =
