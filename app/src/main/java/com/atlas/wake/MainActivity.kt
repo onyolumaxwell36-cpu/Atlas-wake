@@ -39,6 +39,8 @@ import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     private lateinit var statusText: TextView
     private lateinit var responseText: TextView
     private lateinit var orbView: AtlasOrbView
