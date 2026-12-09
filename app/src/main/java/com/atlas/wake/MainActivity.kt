@@ -302,6 +302,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private var ttsInitializationCompleted = false
+
+    // Never leave the startup screen waiting indefinitely if Android's TTS
+    // service fails to send its initialization callback.
+    private val ttsStartupTimeout = Runnable {
+        if (!ttsInitializationCompleted && !isFinishing) {
+            statusText.text = "ATLAS • VOICE STARTUP TIMEOUT"
+            responseText.text =
+                "ATLAS is still starting its voice engine. You can retry by closing and reopening the app. If this continues, check Google Speech Services."
+        }
+    }
+
     private val conversation = mutableListOf<ChatMessage>()
 
     private val atlasApiUrl =
@@ -327,6 +339,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         restoreAccountSession()
 
         textToSpeech = TextToSpeech(this, this)
+        mainHandler.postDelayed(ttsStartupTimeout, 12_000L)
 
         textToSpeech.setOnUtteranceProgressListener(
             object : UtteranceProgressListener() {
@@ -1626,6 +1639,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onInit(status: Int) {
+        ttsInitializationCompleted = true
+        mainHandler.removeCallbacks(ttsStartupTimeout)
+
         if (status == TextToSpeech.SUCCESS) {
             val languageResult = textToSpeech.setLanguage(Locale.US)
 
