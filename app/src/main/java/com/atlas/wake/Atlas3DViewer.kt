@@ -17,6 +17,9 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.activity.ComponentActivity
 import io.github.sceneview.SceneView
 import io.github.sceneview.node.ModelNode
+import io.github.sceneview.math.Rotation
+import io.github.sceneview.math.Scale
+import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -29,6 +32,69 @@ class Atlas3DViewer(private val context: Context) {
     private val density = context.resources.displayMetrics.density
     private fun dp(value: Int) = (value * density).toInt()
     private fun dp(value: Float) = (value * density).toInt()
+    private var activeModelNode: ModelNode? = null
+    private var originalScale: Scale? = null
+    private var zoomFactor = 1f
+
+    /** Voice controls act on the loaded model without closing the projection. */
+    fun handleVoiceCommand(command: String): String? {
+        val node = activeModelNode ?: return null
+        val clean = command.lowercase(Locale.US).replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        val current = node.rotation
+        when {
+            clean in setOf("rotate left", "turn left", "show left", "turn it left") ->
+                node.rotation = Rotation(current.x, current.y - 30f, current.z)
+            clean in setOf("rotate right", "turn right", "show right", "turn it right") ->
+                node.rotation = Rotation(current.x, current.y + 30f, current.z)
+            clean in setOf("rotate up", "tilt up", "look up") ->
+                node.rotation = Rotation(current.x - 30f, current.y, current.z)
+            clean in setOf("rotate down", "tilt down", "look down") ->
+                node.rotation = Rotation(current.x + 30f, current.y, current.z)
+            clean in setOf("show front", "front view", "front") ->
+                node.rotation = Rotation(0f, 0f, 0f)
+            clean in setOf("show back", "back view", "back") ->
+                node.rotation = Rotation(0f, 180f, 0f)
+            clean in setOf("show left side", "left side", "side view left") ->
+                node.rotation = Rotation(0f, -90f, 0f)
+            clean in setOf("show right side", "right side", "side view right") ->
+                node.rotation = Rotation(0f, 90f, 0f)
+            clean in setOf("show top", "top view", "look from above") ->
+                node.rotation = Rotation(-90f, 0f, 0f)
+            clean in setOf("zoom in", "zoom closer", "magnify") -> {
+                zoomFactor = (zoomFactor * 1.18f).coerceAtMost(2.5f)
+                applyZoom(node)
+            }
+            clean in setOf("zoom out", "zoom away", "zoom back") -> {
+                zoomFactor = (zoomFactor / 1.18f).coerceAtLeast(0.55f)
+                applyZoom(node)
+            }
+            clean in setOf("reset model", "reset view", "reset the model", "reset projection", "restore view") -> {
+                node.rotation = Rotation(0f, 0f, 0f)
+                zoomFactor = 1f
+                applyZoom(node)
+            }
+            clean in setOf("highlight components", "show internal structure", "dissect it", "show the inside", "explain this part", "identify the components") ->
+                return "This model is currently loaded as a single 3D object. Component highlighting and internal dissection need a model with separate labelled parts, so I can't safely identify those yet."
+            else -> return null
+        }
+        return when (clean) {
+            "zoom in", "zoom closer", "magnify" -> "Zooming in."
+            "zoom out", "zoom away", "zoom back" -> "Zooming out."
+            "reset model", "reset view", "reset the model", "reset projection", "restore view" -> "The model view has been reset."
+            "show front", "front view", "front" -> "Showing the front view."
+            "show back", "back view", "back" -> "Showing the back view."
+            "show left side", "left side", "side view left" -> "Showing the left side."
+            "show right side", "right side", "side view right" -> "Showing the right side."
+            "show top", "top view", "look from above" -> "Showing the top view."
+            else -> "Adjusting the 3D projection."
+        }
+    }
+
+    private fun applyZoom(node: ModelNode) {
+        val base = originalScale ?: return
+        node.scale = Scale(base.x * zoomFactor, base.y * zoomFactor, base.z * zoomFactor)
+    }
 
     fun createView(title: String, modelUrl: String): View {
         val root = FrameLayout(context).apply {
@@ -114,11 +180,19 @@ class Atlas3DViewer(private val context: Context) {
         val safeUrl = modelUrl.takeIf { it.startsWith("https://") } ?: DEFAULT_MODEL_URL
         scene.modelLoader.loadModelInstanceAsync(safeUrl) { instance ->
             if (instance != null) {
-                scene.addChildNode(ModelNode(
+                val modelNode = ModelNode(
                     modelInstance = instance,
                     autoAnimate = true,
                     scaleToUnits = 1.0f
-                ))
+                ).apply {
+                    // SceneView's built-in editor enables drag rotation and pinch scaling.
+                    isEditable = true
+                    isTouchable = true
+                }
+                activeModelNode = modelNode
+                originalScale = modelNode.scale
+                zoomFactor = 1f
+                scene.addChildNode(modelNode)
                 status.text = "●  3D PROJECTION ONLINE"
                 status.setTextColor(Color.rgb(90, 255, 195))
             } else {
