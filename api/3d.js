@@ -1,4 +1,4 @@
-const MESHY_BASE = "https://api.meshy.ai/openapi/v1";
+const MESHY_BASE = "https://api.meshy.ai/openapi/v2";
 const MAX_IMAGE_URL_LENGTH = 2048;
 
 function send(res, status, payload) {
@@ -71,8 +71,9 @@ export default async function handler(req, res) {
         headers,
         body: JSON.stringify({
           image_url: body.imageUrl,
-          ai_model: "latest",
+          ai_model: "meshy-7.5",
           should_texture: true,
+          texture_model: "meshy-7",
           target_formats: ["glb"],
         }),
       });
@@ -86,7 +87,7 @@ export default async function handler(req, res) {
         });
       }
 
-      const taskId = result.result || result.id || result.task_id;
+      const taskId = result.id || result.result || result.task_id;
       if (typeof taskId !== "string" || !taskId) {
         return send(res, 502, { error: "The 3D service returned an invalid task reference." });
       }
@@ -99,7 +100,7 @@ export default async function handler(req, res) {
         return send(res, 400, { error: "Invalid 3D task reference." });
       }
 
-      const response = await fetch(`${MESHY_BASE}/image-to-3d/${encodeURIComponent(taskId)}`, {
+      const response = await fetch(`${MESHY_BASE}/tasks/${encodeURIComponent(taskId)}`, {
         headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
       });
       const result = await response.json().catch(() => ({}));
@@ -109,7 +110,7 @@ export default async function handler(req, res) {
       }
 
       const status = String(result.status || "UNKNOWN").toUpperCase();
-      const modelUrl = result.model_urls?.glb || "";
+      const modelUrl = result.output?.model_urls?.glb || "";
       if (status === "SUCCEEDED" && typeof modelUrl === "string" &&
           modelUrl.startsWith("https://")) {
         return send(res, 200, {
