@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var mainColumn: LinearLayout
     private var visualOpen = false
     private var activeVisualPayload: JSONObject? = null
+    private var active3DViewer: Atlas3DViewer? = null
     private var visualVoiceIndex = 0
     private var lastVisualVoiceText = ""
     private var pendingSuggestions: List<String> = emptyList()
@@ -1619,7 +1620,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             closeVisualWorkspace()
             return
         }
-        val renderer = AtlasVisualRenderer(this) { selectedPrompt -> handleCommand(selectedPrompt) }
+        val renderer = AtlasVisualRenderer(this, { selectedPrompt -> handleCommand(selectedPrompt) }) { viewer ->
+            active3DViewer = viewer
+        }
         val closeBar = TextView(this).apply {
             text = "‹  CLOSE VISUAL  •  RETURN TO ATLAS"
             textSize = 11f
@@ -1710,6 +1713,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             .replace(Regex("[^a-z0-9 ]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+        active3DViewer?.handleVoiceCommand(normalized)?.let { response ->
+            speak(response)
+            return true
+        }
+
         val items = visualVoiceItems(payload)
         if (items.isEmpty()) return false
 
@@ -1761,6 +1769,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (!::visualContainer.isInitialized || !::orbView.isInitialized) return
         visualOpen = false
         activeVisualPayload = null
+        active3DViewer = null
         visualVoiceIndex = 0
         lastVisualVoiceText = ""
         android.transition.TransitionManager.beginDelayedTransition(mainColumn)
