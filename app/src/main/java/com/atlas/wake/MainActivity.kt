@@ -1391,16 +1391,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val asksFor3D = normalizedVisualCommand.contains(
             Regex("\\b(3d|three[- ]dimensional|holographic|hologram)\\b")
         )
-        val asksForObjectImage = normalizedVisualCommand.contains(
+        val isStructuredVisual = normalizedVisualCommand.contains(
+            Regex("\\b(diagram|chart|graph|table|flowchart|mind[ -]?map|infographic|map|timeline|checklist|process|steps|cycle|workflow|lesson|concept map)\\b")
+        )
+        val asksForObjectImage = !isStructuredVisual && normalizedVisualCommand.contains(
             Regex("\\b(show|display|find|picture|photo|image|render|project)\\b")
-        ) && normalizedVisualCommand.contains(
-            Regex("\\b(of|me|picture|photo|image)\\b")
-        ) && !normalizedVisualCommand.contains(
-            Regex("\\b(diagram|chart|graph|table|flowchart|mind[ -]?map|infographic|map|timeline|checklist)\\b")
+        ) && (
+            normalizedVisualCommand.contains(Regex("\\b(3d|three[- ]dimensional|holographic|hologram|picture|photo|image)\\b")) ||
+            normalizedVisualCommand.contains(Regex("\\b(show|display|render|project)\\s+(me\\s+)?(the\\s+|a\\s+|an\\s+)?[a-z0-9][a-z0-9 -]{1,55}\\b"))
         )
 
-        // Suitable object-image requests now try the 3D route automatically.
-        // Educational diagrams, charts, maps and other structured visuals remain 2D.
+        // Structured learning visuals stay in their native 2D renderer unless
+        // the user explicitly asks for a 3D/holographic representation.
         if (asksFor3D || asksForObjectImage) {
             val topic = Atlas3DModelSearch.extractTopic(message)
             searchAndDisplay3DModel(message, topic)
