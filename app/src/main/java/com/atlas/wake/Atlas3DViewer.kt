@@ -104,10 +104,15 @@ class Atlas3DViewer(private val context: Context) {
             )
         }
 
-        val scene = SceneView(context, isOpaque = false).apply {
-            setZOrderMediaOverlay(true)
-            (context as? ComponentActivity)?.let { lifecycle = it.lifecycle }
-                ?: (context as? LifecycleOwner)?.let { lifecycle = it.lifecycle }
+        val scene = try {
+            SceneView(context, isOpaque = false).apply {
+                // Let Android/SceneView manage SurfaceView composition.
+                (context as? ComponentActivity)?.let { lifecycle = it.lifecycle }
+                    ?: (context as? LifecycleOwner)?.let { lifecycle = it.lifecycle }
+            }
+        } catch (error: Exception) {
+            root.addView(projectionErrorView("3D renderer could not start."))
+            return root
         }
         root.addView(scene, FrameLayout.LayoutParams(-1, -1))
 
@@ -178,29 +183,49 @@ class Atlas3DViewer(private val context: Context) {
         })
 
         val safeUrl = modelUrl.takeIf { it.startsWith("https://") } ?: DEFAULT_MODEL_URL
-        scene.modelLoader.loadModelInstanceAsync(safeUrl) { instance ->
-            if (instance != null) {
-                val modelNode = ModelNode(
-                    modelInstance = instance,
-                    autoAnimate = true,
-                    scaleToUnits = 1.0f
-                ).apply {
-                    // SceneView's built-in editor enables drag rotation and pinch scaling.
-                    isEditable = true
-                    isTouchable = true
+        try {
+            scene.modelLoader.loadModelInstanceAsync(safeUrl) { instance ->
+                try {
+                    if (instance != null) {
+                        val modelNode = ModelNode(
+                            modelInstance = instance,
+                            // Keep animation off by default to reduce phone rendering load.
+                            autoAnimate = false,
+                            scaleToUnits = 1.0f
+                        ).apply {
+                            isEditable = true
+                            isTouchable = true
+                        }
+                        scene.addChildNode(modelNode)
+                        activeModelNode = modelNode
+                        originalScale = modelNode.scale
+                        zoomFactor = 1f
+                        status.text = "●  3D PROJECTION ONLINE"
+                        status.setTextColor(Color.rgb(90, 255, 195))
+                    } else {
+                        status.text = "MODEL COULD NOT LOAD"
+                        status.setTextColor(Color.rgb(255, 170, 120))
+                    }
+                } catch (error: Exception) {
+                    status.text = "3D MODEL COULD NOT BE DISPLAYED"
+                    status.setTextColor(Color.rgb(255, 170, 120))
                 }
-                activeModelNode = modelNode
-                originalScale = modelNode.scale
-                zoomFactor = 1f
-                scene.addChildNode(modelNode)
-                status.text = "●  3D PROJECTION ONLINE"
-                status.setTextColor(Color.rgb(90, 255, 195))
-            } else {
-                status.text = "MODEL COULD NOT LOAD"
-                status.setTextColor(Color.rgb(255, 170, 120))
             }
+        } catch (error: Exception) {
+            status.text = "3D MODEL LOADING FAILED"
+            status.setTextColor(Color.rgb(255, 170, 120))
         }
         return root
+    }
+
+    private fun projectionErrorView(message: String): View {
+        return TextView(context).apply {
+            text = "ATLAS  /  3D PROJECTION\\n\\n$message\\n\\nThe rest of ATLAS is still available. Close this display and try another visual."
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(150, 230, 235))
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+        }
     }
 
     /**
@@ -215,12 +240,12 @@ class Atlas3DViewer(private val context: Context) {
         init {
             isClickable = false
             isFocusable = false
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            // Avoid allocating a separate hardware layer above the Filament surface.
         }
 
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
-            postInvalidateOnAnimation()
+            post(invalidateFrame)
         }
 
         override fun onDetachedFromWindow() {
@@ -232,7 +257,7 @@ class Atlas3DViewer(private val context: Context) {
             override fun run() {
                 if (isAttachedToWindow) {
                     invalidate()
-                    postDelayed(this, 33L)
+                    postDelayed(this, 100L)
                 }
             }
         }
