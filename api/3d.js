@@ -73,7 +73,7 @@ export default async function handler(req, res) {
           image_url: body.imageUrl,
           ai_model: "meshy-7.5",
           should_texture: true,
-          texture_model: "meshy-n1",
+          texture_model: "meshy-7",
           target_formats: ["glb"],
         }),
       });
