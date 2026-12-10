@@ -2,6 +2,8 @@
 package com.atlas.wake
 
 import android.Manifest
+import android.app.AlertDialog
+import android.widget.EditText
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -43,6 +45,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var suggestionContainer: LinearLayout
     private var pendingSuggestions: List<String> = emptyList()
 
+    private lateinit var accountStatusText: TextView
+    private val sessionStore by lazy { AtlasSessionStore(this) }
+    @Volatile private var currentSession: AtlasSession? = null
+    @Volatile private var cloudConversationId: String? = null
+
     private var speechRecognizer: SpeechRecognizer? = null
     private var stopSpeechRecognizer: SpeechRecognizer? = null
     private lateinit var textToSpeech: TextToSpeech
@@ -77,6 +84,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
 
         createInterface()
+        restoreAccountSession()
 
         textToSpeech = TextToSpeech(this, this)
 
@@ -273,6 +281,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             )
         )
 
+        accountStatusText = TextView(this).apply {
+            text = "ACCOUNT • NOT SIGNED IN  |  TAP TO SIGN IN"
+            textSize = 10f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(0, 230, 145))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(4, 30, 23))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.rgb(0, 125, 78))
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showAccountDialog() }
+        }
+        root.addView(accountStatusText, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(42)
+        ).apply { bottomMargin = dp(4) })
+
         orbView = AtlasOrbView(this)
         root.addView(
             orbView,
@@ -320,6 +347,228 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             )
         )
     }
+
+    private fun cloudPayload(action: String) = JSONObject().put("action", action)
+
+    private fun loadCloudAccountData(session: AtlasSession) {
+        thread {
+            try {
+                val profile = AtlasCloudApi.request(session, cloudPayload("load_profile"))
+                val cloudTitle = profile.optString("ownerTitle", "")
+                if (cloudTitle.isNotBlank() || !ownerPreferences.contains("owner_title")) {
+                    ownerTitle = cloudTitle
+                    ownerPreferences.edit().putString("owner_title", cloudTitle).apply()
+                } else {
+                    ownerTitle = ownerPreferences.getString("owner_title", "").orEmpty()
+                    saveOwnerTitleToCloud(ownerTitle)
+                }
+                val cloud = AtlasCloudApi.request(session, cloudPayload("sync_conversation"))
+                cloudConversationId = cloud.optString("conversationId").takeIf { it.isNotBlank() }
+                val rows = cloud.optJSONArray("messages")
+                if (rows != null) {
+                    synchronized(conversation) {
+                        conversation.clear()
+                        for (i in 0 until rows.length()) {
+                            val item = rows.optJSONObject(i) ?: continue
+                            val role = item.optString("role")
+                            val content = item.optString("content")
+                            if (role in setOf("user", "assistant") && content.isNotBlank()) {
+                                conversation.add(ChatMessage(role, content))
+                            }
+                        }
+                        while (conversation.size > 20) conversation.removeAt(0)
+                    }
+                }
+                runOnUiThread {
+                    updateAccountStatus()
+                    statusText.text = "ATLAS • CLOUD SYNC READY"
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    statusText.text = "ATLAS • CLOUD SYNC UNAVAILABLE"
+                }
+            }
+        }
+    }
+
+    private fun saveOwnerTitleToCloud(title: String) {
+        val session = currentSession ?: return
+        thread {
+            try {
+                AtlasCloudApi.request(session, JSONObject()
+                    .put("action", "save_profile")
+                    .put("ownerTitle", title.take(32)))
+            } catch (_: Exception) {
+                // Keep the local preference; retry cloud sync on next account load.
+            }
+        }
+    }
+
+    private fun syncCompletedTurnToCloud(userMessage: String, assistantMessage: String) {
+        val session = currentSession ?: return
+        thread {
+            try {
+                var id = cloudConversationId
+                if (id.isNullOrBlank()) {
+                    val cloud = AtlasCloudApi.request(session, cloudPayload("sync_conversation"))
+                    id = cloud.optString("conversationId")
+                    cloudConversationId = id.takeIf { it.isNotBlank() }
+                }
+                if (id.isNullOrBlank()) return@thread
+                listOf("user" to userMessage, "assistant" to assistantMessage).forEach { item ->
+                    AtlasCloudApi.request(session, JSONObject()
+                        .put("action", "append_message")
+                        .put("conversationId", id)
+                        .put("role", item.first)
+                        .put("content", item.second))
+                }
+            } catch (_: Exception) {
+                runOnUiThread { statusText.text = "ATLAS • CLOUD SYNC WILL RETRY LATER" }
+            }
+        }
+    }
+
+    private fun updateAccountStatus() {
+        runOnUiThread {
+            val email = currentSession?.email
+            accountStatusText.text = if (email.isNullOrBlank()) {
+                "ACCOUNT • NOT SIGNED IN  |  TAP TO SIGN IN"
+            } else {
+                "ACCOUNT • ${email}  |  TAP TO MANAGE"
+            }
+        }
+    }
+
+    private fun showAccountDialog() {
+        val session = currentSession
+        if (session != null) {
+            AlertDialog.Builder(this)
+                .setTitle("ATLAS account")
+                .setMessage("Signed in as ${session.email}")
+                .setPositiveButton("Sign out") { _, _ -> signOutAccount() }
+                .setNegativeButton("Close", null)
+                .show()
+            return
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Connect your ATLAS account")
+            .setMessage("Sign in to sync your ATLAS account across devices.")
+            .setPositiveButton("Sign in") { _, _ -> showCredentialsDialog(false) }
+            .setNeutralButton("Create account") { _, _ -> showCredentialsDialog(true) }
+            .setNegativeButton("Not now", null)
+            .show()
+    }
+
+    private fun showCredentialsDialog(createAccount: Boolean) {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 12, 48, 0)
+        }
+        val emailInput = EditText(this).apply {
+            hint = "Email address"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        val passwordInput = EditText(this).apply {
+            hint = "Password (at least 8 characters)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        layout.addView(emailInput)
+        layout.addView(passwordInput)
+        AlertDialog.Builder(this)
+            .setTitle(if (createAccount) "Create ATLAS account" else "Sign in to ATLAS")
+            .setView(layout)
+            .setPositiveButton(if (createAccount) "Create account" else "Sign in") { _, _ ->
+                val email = emailInput.text.toString().trim()
+                val password = passwordInput.text.toString()
+                performAccountRequest(if (createAccount) "signup" else "signin", email, password)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun performAccountRequest(action: String, email: String, password: String) {
+        statusText.text = "ATLAS • CONNECTING ACCOUNT"
+        thread {
+            try {
+                val result = AtlasAccountApi.request(action, email, password)
+                val access = result.optString("access_token")
+                val refresh = result.optString("refresh_token")
+                if (access.isBlank() || refresh.isBlank()) {
+                    runOnUiThread {
+                        AlertDialog.Builder(this)
+                            .setTitle("Check your email")
+                            .setMessage("ATLAS sent an email confirmation link to $email. Open that email, confirm your account, then return here and sign in.")
+                            .setPositiveButton("OK", null)
+                            .show()
+                        statusText.text = "ATLAS • EMAIL CONFIRMATION REQUIRED"
+                    }
+                    return@thread
+                }
+                val user = result.optJSONObject("user")
+                val expiresIn = result.optLong("expires_in", 3600L)
+                val session = AtlasSession(access, refresh,
+                    System.currentTimeMillis() / 1000L + expiresIn,
+                    user?.optString("email", email) ?: email)
+                sessionStore.save(session)
+                currentSession = session
+                loadCloudAccountData(session)
+                runOnUiThread {
+                    updateAccountStatus()
+                    statusText.text = "ATLAS • ACCOUNT CONNECTED"
+                    speak("Your ATLAS account is now connected.")
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    statusText.text = "ATLAS • ACCOUNT ERROR"
+                    responseText.text = error.message ?: "Could not connect your account."
+                }
+            }
+        }
+    }
+
+    private fun signOutAccount() {
+        val session = currentSession ?: return
+        thread {
+            try {
+                AtlasAccountApi.request("signout", accessToken = session.accessToken)
+            } catch (_: Exception) {
+                // The local encrypted session is cleared even if the device is offline.
+            } finally {
+                sessionStore.clear()
+                currentSession = null
+                updateAccountStatus()
+                runOnUiThread { statusText.text = "ATLAS • SIGNED OUT ON THIS DEVICE" }
+            }
+        }
+    }
+
+    private fun restoreAccountSession() {
+        val saved = sessionStore.load() ?: run {
+            updateAccountStatus()
+            return
+        }
+        thread {
+            try {
+                val result = AtlasAccountApi.request("refresh", refreshToken = saved.refreshToken)
+                val access = result.optString("access_token")
+                val refresh = result.optString("refresh_token")
+                if (access.isBlank() || refresh.isBlank()) throw IllegalStateException("Session refresh failed.")
+                val user = result.optJSONObject("user")
+                val session = AtlasSession(access, refresh,
+                    System.currentTimeMillis() / 1000L + result.optLong("expires_in", 3600L),
+                    user?.optString("email", saved.email) ?: saved.email)
+                sessionStore.save(session)
+                currentSession = session
+                loadCloudAccountData(session)
+            } catch (_: Exception) {
+                // Preserve the encrypted refresh token if the device is temporarily offline.
+                currentSession = saved
+            }
+            updateAccountStatus()
+        }
+    }
+
 
     // ---------------------------------------------------------
     // MAIN SPEECH RECOGNITION
@@ -889,6 +1138,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         conversation.removeAt(0)
                     }
                 }
+
+                syncCompletedTurnToCloud(message, reply)
 
                 runOnUiThread {
                     showSuggestions(suggestions)
