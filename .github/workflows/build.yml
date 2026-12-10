@@ -6,11 +6,13 @@ on:
     branches:
       - main
       - feature/supabase-cloud-auth
+      - feature/atlas-dynamic-interface
   push:
     branches:
       - main
       - feature/supabase-cloud-auth
       - feature/atlas-dynamic-interface
+      - feature/atlas-agent-brain
 
 jobs:
   build:

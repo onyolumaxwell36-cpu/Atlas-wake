@@ -172,11 +172,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             return
         }
 
-        val options = arrayOf("Sign in", "Create account")
         AlertDialog.Builder(this)
             .setTitle("Connect your ATLAS account")
             .setMessage("Sign in to sync your ATLAS account across devices.")
-            .setItems(options) { _, which -> showCredentialsDialog(which == 1) }
+            .setPositiveButton("Sign in") { _, _ -> showCredentialsDialog(false) }
+            .setNeutralButton("Create account") { _, _ -> showCredentialsDialog(true) }
             .setNegativeButton("Not now", null)
             .show()
     }
@@ -1482,7 +1482,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "reply",
                     "I received an empty response from my server."
                 )
+                val cognition = json.optJSONObject("cognition")
                 val visualPayload = json.optJSONObject("visual")
+                    ?: buildCognitionPlanVisual(cognition)
                     ?: createFallbackVisual(message)
                 val suggestionsJson = json.optJSONArray("suggestions")
                 val suggestions = mutableListOf<String>()
@@ -1522,6 +1524,36 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 connection?.disconnect()
             }
         }
+    }
+
+    /**
+     * Turns the agent's concise plan into a native checklist workspace.
+     * This displays only user-facing actions, never private model reasoning.
+     */
+    private fun buildCognitionPlanVisual(cognition: JSONObject?): JSONObject? {
+        if (cognition == null || !cognition.optBoolean("displayPlan", false)) return null
+        val plan = cognition.optJSONArray("plan") ?: return null
+        if (plan.length() < 2) return null
+
+        val items = JSONArray()
+        for (index in 0 until minOf(plan.length(), 5)) {
+            val step = plan.optString(index).trim()
+            if (step.isNotBlank()) {
+                items.put(JSONObject()
+                    .put("title", "STEP ${index + 1}")
+                    .put("description", step)
+                    .put("status", "Ready"))
+            }
+        }
+        if (items.length() < 2) return null
+
+        val goal = cognition.optString("goal").trim()
+        return JSONObject()
+            .put("mode", "workspace")
+            .put("type", "checklist")
+            .put("title", "ATLAS ACTION PLAN")
+            .put("subtitle", goal.ifBlank { "A practical plan generated from your request." })
+            .put("items", items)
     }
 
     private fun hasRenderableVisual(payload: JSONObject): Boolean {
