@@ -185,7 +185,7 @@ class Atlas3DViewer(private val context: Context) {
 
             // Fine perspective-like horizontal scan grid, kept subtle over the model.
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(0.7).toFloat()
+            paint.strokeWidth = dp(0.7f).toFloat()
             paint.color = Color.argb(25, 65, 220, 255)
             var gy = dp(26).toFloat()
             while (gy < h - dp(24)) {
@@ -216,7 +216,7 @@ class Atlas3DViewer(private val context: Context) {
             val ringH = minSide * 0.075f
             for (i in 0..2) {
                 paint.style = Paint.Style.STROKE
-                paint.strokeWidth = dp(if (i == 1) 1.7f else 1f)
+                paint.strokeWidth = dp(if (i == 1) 1.7f else 1f).toFloat()
                 paint.color = Color.argb(if (i == 1) 145 else 85, 58, 226, 255)
                 val pulse = 1f + 0.035f * sin(t * 1.8f + i)
                 val oval = android.graphics.RectF(
