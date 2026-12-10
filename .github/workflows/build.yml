@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - feature/supabase-cloud-auth
+      - feature/atlas-dynamic-interface
   push:
     branches:
       - main
