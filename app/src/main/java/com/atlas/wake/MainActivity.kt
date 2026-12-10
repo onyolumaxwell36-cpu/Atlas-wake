@@ -1316,26 +1316,58 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             responseText.text = "Searching for a suitable 3D model..."
         }
         thread {
-            val modelPayload = Atlas3DModelSearch.search(topic)
-            val displayedPayload: JSONObject
-            val reply: String
-            if (modelPayload != null) {
-                displayedPayload = modelPayload
-                reply = "I found a 3D model of ${modelPayload.optString("title", topic)}. Drag it to rotate and pinch to zoom."
+            val catalogueModel = Atlas3DModelSearch.search(topic)
+            var displayedPayload = catalogueModel
+            var reply = ""
+
+            if (catalogueModel != null) {
+                reply = "I found a 3D model of ${catalogueModel.optString("title", topic)}. Drag it to rotate and pinch to zoom."
             } else {
                 val imagePayload = AtlasVisualSearch.search(topic)
-                displayedPayload = imagePayload ?: createFallbackVisual(originalCommand) ?: JSONObject()
-                    .put("mode", "workspace")
-                    .put("type", "cards")
-                    .put("title", topic.replaceFirstChar { it.uppercase(Locale.ROOT) })
-                    .put("subtitle", "No compatible 3D model or reference image was found.")
-                    .put("items", JSONArray().put(JSONObject()
-                        .put("title", "3D model unavailable")
-                        .put("description", "ATLAS could not find a compatible model for this subject. Try a more specific object name.")))
-                reply = if (imagePayload != null) {
-                    "I couldn't find a compatible 3D model, so I displayed reference images instead."
+                val images = imagePayload?.optJSONArray("images")
+                val firstImage = images?.optJSONObject(0)?.optString("image").orEmpty()
+                val session = currentSession
+
+                if (firstImage.startsWith("https://") && session != null) {
+                    runOnUiThread {
+                        statusText.text = "ATLAS • CONVERTING IMAGE TO 3D"
+                        responseText.text = "Creating a textured 3D model. This can take a few minutes."
+                    }
+                    try {
+                        val generated = AtlasImageTo3D.generate(session, firstImage)
+                        if (generated.modelUrl != null) {
+                            displayedPayload = JSONObject()
+                                .put("mode", "workspace")
+                                .put("type", "model3d")
+                                .put("title", topic.replaceFirstChar { it.uppercase(Locale.ROOT) })
+                                .put("subtitle", "AI-generated from a reference image • Drag to rotate • Pinch to zoom")
+                                .put("modelUrl", generated.modelUrl)
+                                .put("sourceUrl", firstImage)
+                            reply = "I've converted a reference image of $topic into an interactive 3D model. You can rotate and zoom it."
+                        } else {
+                            displayedPayload = imagePayload
+                            reply = "I found a reference image, but 3D conversion could not finish: ${generated.message} I've displayed the image instead."
+                        }
+                    } catch (error: Exception) {
+                        displayedPayload = imagePayload
+                        reply = "I found a reference image, but 3D conversion was unavailable: ${error.message ?: "Please try again later."} I've displayed the image instead."
+                    }
                 } else {
-                    "I couldn't find a compatible 3D model for that subject. I've shown an alternative visual where possible."
+                    displayedPayload = imagePayload ?: createFallbackVisual(originalCommand) ?: JSONObject()
+                        .put("mode", "workspace")
+                        .put("type", "cards")
+                        .put("title", topic.replaceFirstChar { it.uppercase(Locale.ROOT) })
+                        .put("subtitle", "No compatible 3D model or reference image was found.")
+                        .put("items", JSONArray().put(JSONObject()
+                            .put("title", "3D model unavailable")
+                            .put("description", "ATLAS could not find a compatible model for this subject. Try a more specific object name.")))
+                    reply = if (session == null && imagePayload != null) {
+                        "I found a reference image. Sign in to your ATLAS account to use the image-to-3D conversion service."
+                    } else if (imagePayload != null) {
+                        "I couldn't find a compatible 3D model, so I displayed reference images instead."
+                    } else {
+                        "I couldn't find a compatible 3D model for that subject. I've shown an alternative visual where possible."
+                    }
                 }
             }
 
@@ -1347,7 +1379,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             syncCompletedTurnToCloud(originalCommand, reply)
 
             runOnUiThread {
-                statusText.text = if (modelPayload != null) "ATLAS • 3D MODEL READY" else "ATLAS • VISUAL FALLBACK"
+                statusText.text = if (displayedPayload?.optString("type") == "model3d") "ATLAS • 3D MODEL READY" else "ATLAS • VISUAL FALLBACK"
                 showVisualResult(displayedPayload)
                 speak(reply)
             }
