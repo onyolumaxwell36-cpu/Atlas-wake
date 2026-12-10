@@ -21,6 +21,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -39,10 +40,19 @@ import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     private lateinit var statusText: TextView
     private lateinit var responseText: TextView
     private lateinit var orbView: AtlasOrbView
     private lateinit var suggestionContainer: LinearLayout
+    private lateinit var visualContainer: LinearLayout
+    private lateinit var visualStage: FrameLayout
+    private lateinit var mainColumn: LinearLayout
+    private var visualOpen = false
+    private var activeVisualPayload: JSONObject? = null
+    private var visualVoiceIndex = 0
+    private var lastVisualVoiceText = ""
     private var pendingSuggestions: List<String> = emptyList()
 
     // The owner chooses this during first-run setup. It is stored locally
@@ -292,8 +302,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private var ttsInitializationCompleted = false
+
+    // Never leave the startup screen waiting indefinitely if Android's TTS
+    // service fails to send its initialization callback.
+    private val ttsStartupTimeout = Runnable {
+        if (!ttsInitializationCompleted && !isFinishing) {
+            statusText.text = "ATLAS • VOICE STARTUP TIMEOUT"
+            responseText.text =
+                "ATLAS is still starting its voice engine. You can retry by closing and reopening the app. If this continues, check Google Speech Services."
+        }
+    }
+
     private val conversation = mutableListOf<ChatMessage>()
 
+    // Keep chat on Production: the Groq secret is configured there.
+    // Explicit visual requests are handled locally as a reliable fallback.
     private val atlasApiUrl =
         "https://atlas-wake.vercel.app/api/chat"
 
@@ -317,6 +341,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         restoreAccountSession()
 
         textToSpeech = TextToSpeech(this, this)
+        mainHandler.postDelayed(ttsStartupTimeout, 12_000L)
 
         textToSpeech.setOnUtteranceProgressListener(
             object : UtteranceProgressListener() {
@@ -465,9 +490,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val density = resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+        val root = FrameLayout(this).apply {
             setPadding(dp(12), dp(8), dp(12), dp(10))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -480,6 +503,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         setContentView(root)
 
+        mainColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        root.addView(mainColumn, FrameLayout.LayoutParams(-1, -1))
+
         val title = TextView(this).apply {
             text = "ATLAS"
             textSize = 27f
@@ -488,7 +514,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             gravity = Gravity.CENTER
             letterSpacing = 0.18f
         }
-        root.addView(
+        mainColumn.addView(
             title,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -503,7 +529,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(4))
         }
-        root.addView(
+        mainColumn.addView(
             statusText,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -521,19 +547,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             isFocusable = true
             setOnClickListener { showAccountDialog() }
         }
-        root.addView(accountStatusText, LinearLayout.LayoutParams(
+        mainColumn.addView(accountStatusText, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(24)
         ))
 
-        orbView = AtlasOrbView(this)
-        root.addView(
-            orbView,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        )
+        visualStage = FrameLayout(this)
+        mainColumn.addView(visualStage, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        orbView = AtlasOrbView(this).apply {
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { if (visualOpen) closeVisualWorkspace() }
+        }
+        visualStage.addView(orbView, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+
+        visualContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        visualStage.addView(visualContainer, FrameLayout.LayoutParams(-1, -1))
 
         responseText = TextView(this).apply {
             text = "ATLAS is getting ready..."
@@ -549,7 +582,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 setStroke(dp(1), Color.rgb(0, 120, 72))
             }
         }
-        root.addView(
+        mainColumn.addView(
             responseText,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -564,7 +597,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             setPadding(dp(2), dp(4), dp(2), 0)
             visibility = View.GONE
         }
-        root.addView(
+        mainColumn.addView(
             suggestionContainer,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -742,7 +775,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
                         if (isStopCommand(heard)) {
                             stopAtlasSpeaking()
+                        } else if (isAddressedCommand(heard)) {
+                            interruptSpeechAndHandle(heard)
                         } else {
+                            // Ignore recognition of ATLAS's own spoken audio. Only
+                            // interrupt for a direct wake-name address or stop phrase.
                             scheduleStopListenerRestart()
                         }
                     }
@@ -802,6 +839,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         normalized == "hey atlas be quiet"
     }
 
+    private fun isAddressedCommand(heard: String): Boolean {
+        val normalized = heard.lowercase(Locale.US)
+            .replace(Regex("[^a-z ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return normalized.startsWith("atlas ") || normalized == "atlas" ||
+            normalized.startsWith("hey atlas ") || normalized == "hey atlas"
+    }
+
     private fun scheduleStopListenerRestart() {
         if (!isAtlasSpeaking || isFinishing ||
             stopListenerRestartPending
@@ -815,6 +861,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             restartStopListener,
             500
         )
+    }
+
+    private fun interruptSpeechAndHandle(command: String) {
+        if (!isAtlasSpeaking || command.isBlank()) return
+        isAtlasSpeaking = false
+        mainHandler.removeCallbacks(restartStopListener)
+        stopListenerRestartPending = false
+        textToSpeech.stop()
+        destroyStopCommandListener()
+        orbView.setSpeaking(false)
+        statusText.text = "ATLAS • HEARD YOU"
+        handleCommand(command)
     }
 
     private fun stopAtlasSpeaking() {
@@ -864,6 +922,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             )
             .trim()
             .lowercase(Locale.US)
+
+        if (clean in setOf("close visual", "close the visual", "close chart", "close workspace", "close the workspace", "return to chat", "return to atlas", "back to atlas", "show orb", "hide visual")) {
+            closeVisualWorkspace()
+            speak("Returning to ATLAS.")
+            return
+        }
+
+        if (handleVisualVoiceCommand(clean)) return
 
         if (selectPendingSuggestion(clean)) return
 
@@ -1000,7 +1066,224 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
         }
 
+        if ((clean.contains("shoe") || clean.contains("boot") || clean.contains("sneaker")) &&
+            (clean.contains("show") || clean.contains("display") || clean.contains("see") ||
+             clean.contains("sample") || clean.contains("find") || clean.contains("sell"))) {
+            showSampleProducts("shoes")
+            return
+        }
+
         askAtlas(command)
+    }
+
+    private fun showSampleProducts(query: String) {
+        // Keep the sample catalogue local: a preview deployment or network
+        // hiccup must never prevent the native gallery from opening.
+        val products = JSONArray().apply {
+            put(JSONObject().apply {
+                put("name", "Red Street Runner")
+                put("category", "Sample sneaker")
+                put("description", "A bold low-top sneaker concept with a bright red finish.")
+                put("image", "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=900&auto=format&fit=crop&q=85")
+                put("gallery", JSONArray().put("https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=1200&auto=format&fit=crop&q=90").put("https://images.unsplash.com/photo-1495555961986-6d4c1ecb7be3?w=1200&auto=format&fit=crop&q=85"))
+            })
+            put(JSONObject().apply {
+                put("name", "White Everyday Trainer")
+                put("category", "Sample sneaker")
+                put("description", "A clean everyday trainer concept in a light neutral colourway.")
+                put("image", "https://images.unsplash.com/photo-1600185365483-26d7a4cc7519?w=900&auto=format&fit=crop&q=85")
+                put("gallery", JSONArray().put("https://images.unsplash.com/photo-1600185365483-26d7a4cc7519?w=1200&auto=format&fit=crop&q=90").put("https://images.unsplash.com/photo-1549298916-b41d501d3772?w=1200&auto=format&fit=crop&q=85"))
+            })
+            put(JSONObject().apply {
+                put("name", "Classic Sport Low")
+                put("category", "Sample sneaker")
+                put("description", "A sporty low-profile shoe concept for casual outfits.")
+                put("image", "https://images.unsplash.com/photo-1549298916-b41d501d3772?w=900&auto=format&fit=crop&q=85")
+                put("gallery", JSONArray().put("https://images.unsplash.com/photo-1549298916-b41d501d3772?w=1200&auto=format&fit=crop&q=90").put("https://images.unsplash.com/photo-1495555961986-6d4c1ecb7be3?w=1200&auto=format&fit=crop&q=85"))
+            })
+            put(JSONObject().apply {
+                put("name", "Casual Runner")
+                put("category", "Sample sneaker")
+                put("description", "A versatile running-inspired shoe concept.")
+                put("image", "https://images.unsplash.com/photo-1495555961986-6d4c1ecb7be3?w=900&auto=format&fit=crop&q=85")
+                put("gallery", JSONArray().put("https://images.unsplash.com/photo-1495555961986-6d4c1ecb7be3?w=1200&auto=format&fit=crop&q=90").put("https://images.unsplash.com/photo-1600185365483-26d7a4cc7519?w=1200&auto=format&fit=crop&q=85"))
+            })
+        }
+        runOnUiThread {
+            visualContainer.removeAllViews()
+            val gallery = AtlasProductShowcase(this@MainActivity)
+            visualContainer.addView(
+                gallery.createView(products),
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                )
+            )
+            responseText.text = "Sample shoe catalogue • ${products.length()} items"
+            statusText.text = "ATLAS • PRODUCT GALLERY READY"
+            suggestionContainer.visibility = View.GONE
+            visualContainer.visibility = View.VISIBLE
+            orbView.visibility = View.GONE
+            speak("I have displayed ${products.length()} sample shoes. Tap any shoe to inspect it.")
+        }
+    }
+
+    /**
+     * Builds a safe, useful visual locally when the AI response has no
+     * structured visual payload. This keeps explicit display requests from
+     * degrading into speech-only answers.
+     */
+
+    private fun searchAndDisplayVisual(message: String, fallback: JSONObject) {
+        runOnUiThread {
+            statusText.text = "ATLAS • FINDING VISUAL REFERENCES"
+            responseText.text = "Searching for actual illustrations and reference images..."
+        }
+        thread {
+            val imageQuery = if (message.contains(Regex("\\bheart\\b", RegexOption.IGNORE_CASE))) {
+                "human heart anatomy labelled diagram four chambers aorta pulmonary artery pulmonary veins"
+            } else {
+                message
+            }
+            val imagePayload = AtlasVisualSearch.search(imageQuery)
+            val displayed = imagePayload ?: fallback
+            val reply = if (imagePayload != null) {
+                "I found reference images for your topic. Tap an image to inspect it or open its source."
+            } else {
+                "I couldn't find a suitable reference image right now, so I displayed the available topic schematic instead."
+            }
+
+            synchronized(conversation) {
+                conversation.add(ChatMessage("user", message))
+                conversation.add(ChatMessage("assistant", reply))
+                while (conversation.size > 20) conversation.removeAt(0)
+            }
+            syncCompletedTurnToCloud(message, reply)
+
+            runOnUiThread {
+                responseText.text = reply
+                statusText.text = if (imagePayload != null) "ATLAS • VISUAL GALLERY READY" else "ATLAS • SCHEMATIC FALLBACK"
+                showVisualResult(displayed)
+                speak(reply)
+            }
+        }
+    }
+
+    private fun createFallbackVisual(command: String): JSONObject? {
+        val text = command.lowercase(Locale.ROOT)
+        val wantsVisual = listOf("show", "display", "draw", "diagram", "visualize",
+            "illustrate", "chart", "graph", "table", "flowchart", "mind map",
+            "mindmap", "checklist", "timeline").any { text.contains(it) }
+        if (!wantsVisual) return null
+
+        val topic = command
+            .replace(Regex("(?i)\\b(please|can you|could you|show me|show|display|draw|make|create|give me|a|an|the|diagram|chart|graph|table|flowchart|mind map|mindmap|visualize|illustrate)\\b"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+            .take(70).ifBlank { "Topic overview" }
+
+        val payload = JSONObject().put("mode", "workspace")
+            .put("title", topic.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() })
+            .put("subtitle", "Concept illustration • Tap a node to explore")
+
+        fun nodes(vararg values: Pair<String, String>) {
+            payload.put("type", "diagram")
+            payload.put("nodes", JSONArray().apply {
+                values.forEach { (label, description) ->
+                    put(JSONObject().put("label", label).put("description", description))
+                }
+            })
+        }
+
+        when {
+            text.contains("water cycle") -> nodes(
+                "Evaporation" to "Heat from the Sun changes liquid water into water vapour.",
+                "Condensation" to "Water vapour cools and forms tiny droplets in clouds.",
+                "Precipitation" to "Water falls from clouds as rain, snow or hail.",
+                "Collection" to "Water gathers in rivers, lakes and oceans, and the cycle continues."
+            )
+            text.contains("photosynthesis") -> nodes(
+                "Sunlight" to "Leaves capture light energy.",
+                "Water" to "Roots absorb water from the soil.",
+                "Carbon dioxide" to "Leaves take in carbon dioxide from the air.",
+                "Glucose and oxygen" to "The plant makes glucose and releases oxygen."
+            )
+            text.contains("plant cell") -> nodes(
+                "Cell wall" to "Supports and protects the plant cell.",
+                "Cell membrane" to "Controls what enters and leaves the cell.",
+                "Cytoplasm" to "Where many cell activities take place.",
+                "Nucleus" to "Contains genetic information and directs cell activities.",
+                "Chloroplast" to "Contains chlorophyll and captures light for photosynthesis.",
+                "Vacuole" to "Stores cell sap and helps maintain cell firmness."
+            )
+            text.contains("solar system") -> nodes(
+                "Sun" to "The star at the centre of our solar system.",
+                "Inner planets" to "Mercury, Venus, Earth and Mars.",
+                "Asteroid belt" to "A region containing many rocky bodies.",
+                "Outer planets" to "Jupiter, Saturn, Uranus and Neptune."
+            )
+            text.contains("food chain") -> nodes(
+                "Sun" to "The main energy source for most food chains.",
+                "Producer" to "A plant makes its own food using sunlight.",
+                "Primary consumer" to "An herbivore eats the producer.",
+                "Secondary consumer" to "A predator eats the primary consumer.",
+                "Decomposers" to "Organisms break down remains and recycle nutrients."
+            )
+            text.contains("heart") -> {
+                payload.put("title", "Human Heart — Anatomy and Blood Flow")
+                payload.put("subtitle", "Four chambers and the route blood follows through the heart and lungs.")
+                nodes(
+                    "Superior and inferior vena cava" to "Bring oxygen-poor blood from the body into the right atrium.",
+                    "Right atrium" to "Receives oxygen-poor blood returning from the body.",
+                    "Tricuspid valve" to "Allows blood to pass from the right atrium into the right ventricle.",
+                    "Right ventricle" to "Pumps oxygen-poor blood toward the lungs.",
+                    "Pulmonary artery" to "Carries blood from the right ventricle to the lungs.",
+                    "Lungs" to "Blood releases carbon dioxide and receives oxygen.",
+                    "Pulmonary veins" to "Return oxygen-rich blood from the lungs to the left atrium.",
+                    "Left atrium" to "Receives oxygen-rich blood from the lungs.",
+                    "Mitral valve" to "Allows blood to pass into the left ventricle.",
+                    "Left ventricle" to "Pumps oxygen-rich blood out to the body.",
+                    "Aorta" to "Carries oxygen-rich blood from the left ventricle to the body."
+                )
+            }
+            text.contains("computer") -> nodes(
+                "Input" to "Keyboard, mouse or another device sends data into the computer.",
+                "Processing" to "The CPU follows instructions and processes data.",
+                "Storage" to "Memory and drives hold data and instructions.",
+                "Output" to "The screen, speakers or printer present results."
+            )
+            text.contains("life cycle") || text.contains("butterfly") -> nodes(
+                "Egg" to "The life cycle begins as an egg.",
+                "Larva" to "The young organism grows and feeds.",
+                "Pupa" to "The organism changes during a protected stage.",
+                "Adult" to "The adult emerges and can reproduce."
+            )
+            text.contains("chart") || text.contains("graph") -> {
+                payload.put("type", "cards")
+                payload.put("title", "A chart needs data")
+                payload.put("subtitle", "No numbers were supplied, so ATLAS has not invented a dataset.")
+                payload.put("items", JSONArray()
+                    .put(JSONObject().put("title", "Add categories").put("description", "Provide the names for the horizontal axis."))
+                    .put(JSONObject().put("title", "Add values").put("description", "Provide a number for each category."))
+                    .put(JSONObject().put("title", "Choose a chart").put("description", "ATLAS can then plot and compare your real values.")))
+            }
+            text.contains("table") || text.contains("compare") -> {
+                payload.put("type", "cards")
+                payload.put("title", "Comparison workspace")
+                payload.put("subtitle", "Tell ATLAS the items or facts to compare, and it can organize them without inventing details.")
+                payload.put("items", JSONArray()
+                    .put(JSONObject().put("title", "First item").put("description", "The first subject you want compared."))
+                    .put(JSONObject().put("title", "Second item").put("description", "The second subject you want compared."))
+                    .put(JSONObject().put("title", "Comparison points").put("description", "The features or measurements to compare.")))
+            }
+            else -> nodes(
+                topic.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() } to "The main subject being explored.",
+                "Key parts" to "Identify the important components, features or stages of this subject.",
+                "How they connect" to "Show how the components relate and influence one another.",
+                "Outcome or purpose" to "Summarize what the system does or why the topic matters."
+            )
+        }
+        return payload
     }
 
     private fun searchGoogle(query: String) {
@@ -1027,7 +1310,71 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     // GROQ BACKEND
     // ---------------------------------------------------------
 
+    private fun searchAndDisplay3DModel(originalCommand: String, topic: String) {
+        runOnUiThread {
+            statusText.text = "ATLAS • SEARCHING 3D LIBRARY"
+            responseText.text = "Searching for a suitable 3D model..."
+        }
+        thread {
+            val modelPayload = Atlas3DModelSearch.search(topic)
+            val displayedPayload: JSONObject
+            val reply: String
+            if (modelPayload != null) {
+                displayedPayload = modelPayload
+                reply = "I found a 3D model of ${modelPayload.optString("title", topic)}. Drag it to rotate and pinch to zoom."
+            } else {
+                val imagePayload = AtlasVisualSearch.search(topic)
+                displayedPayload = imagePayload ?: createFallbackVisual(originalCommand) ?: JSONObject()
+                    .put("mode", "workspace")
+                    .put("type", "cards")
+                    .put("title", topic.replaceFirstChar { it.uppercase(Locale.ROOT) })
+                    .put("subtitle", "No compatible 3D model or reference image was found.")
+                    .put("items", JSONArray().put(JSONObject()
+                        .put("title", "3D model unavailable")
+                        .put("description", "ATLAS could not find a compatible model for this subject. Try a more specific object name.")))
+                reply = if (imagePayload != null) {
+                    "I couldn't find a compatible 3D model, so I displayed reference images instead."
+                } else {
+                    "I couldn't find a compatible 3D model for that subject. I've shown an alternative visual where possible."
+                }
+            }
+
+            synchronized(conversation) {
+                conversation.add(ChatMessage("user", originalCommand))
+                conversation.add(ChatMessage("assistant", reply))
+                while (conversation.size > 20) conversation.removeAt(0)
+            }
+            syncCompletedTurnToCloud(originalCommand, reply)
+
+            runOnUiThread {
+                statusText.text = if (modelPayload != null) "ATLAS • 3D MODEL READY" else "ATLAS • VISUAL FALLBACK"
+                showVisualResult(displayedPayload)
+                speak(reply)
+            }
+        }
+    }
+
     private fun askAtlas(message: String) {
+        val normalizedVisualCommand = message.lowercase(Locale.US)
+        // Ordinary "show/display/draw" requests belong to the standard visual
+        // workspace. Only an explicit 3D or hologram request should launch Filament.
+        val asksFor3D = normalizedVisualCommand.contains(
+            Regex("\\b(3d|three[- ]dimensional|holographic|hologram)\\b")
+        )
+        if (asksFor3D) {
+            val topic = Atlas3DModelSearch.extractTopic(message)
+            searchAndDisplay3DModel(message, topic)
+            return
+        }
+
+        // Explicit visual requests first try to retrieve real reference images.
+        // Existing native diagrams remain available as a fallback when search has no match.
+        val localVisual = createFallbackVisual(message)
+        if (localVisual != null) {
+            searchAndDisplayVisual(message, localVisual)
+            return
+        }
+
         runOnUiThread {
             statusText.text = "ATLAS • THINKING"
             responseText.text = "Processing your request..."
@@ -1135,6 +1482,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "reply",
                     "I received an empty response from my server."
                 )
+                val visualPayload = json.optJSONObject("visual")
+                    ?: createFallbackVisual(message)
                 val suggestionsJson = json.optJSONArray("suggestions")
                 val suggestions = mutableListOf<String>()
                 if (suggestionsJson != null) {
@@ -1156,6 +1505,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 syncCompletedTurnToCloud(message, reply)
 
                 runOnUiThread {
+                    showVisualResult(visualPayload)
                     showSuggestions(suggestions)
                     speak(reply)
                 }
@@ -1172,6 +1522,169 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 connection?.disconnect()
             }
         }
+    }
+
+    private fun hasRenderableVisual(payload: JSONObject): Boolean {
+        return when (payload.optString("type")) {
+            "matrix" -> (payload.optJSONArray("rows")?.length() ?: 0) > 0
+            "table" -> (payload.optJSONArray("headers")?.length() ?: 0) > 0 && (payload.optJSONArray("rows")?.length() ?: 0) > 0
+            "chart" -> (payload.optJSONArray("labels")?.length() ?: 0) > 0 && (payload.optJSONArray("values")?.length() ?: 0) > 0
+            "diagram" -> (payload.optJSONArray("nodes")?.length() ?: 0) > 0
+            "imagegallery" -> (payload.optJSONArray("images")?.length() ?: 0) > 0
+            "model3d" -> payload.optString("modelUrl").startsWith("https://")
+            else -> (payload.optJSONArray("items")?.length() ?: 0) > 0
+        }
+    }
+
+    private fun showVisualResult(payload: JSONObject?) {
+        activeVisualPayload = payload
+        visualVoiceIndex = 0
+        lastVisualVoiceText = ""
+        visualContainer.removeAllViews()
+        if (payload == null || !hasRenderableVisual(payload)) {
+            closeVisualWorkspace()
+            return
+        }
+        val renderer = AtlasVisualRenderer(this) { selectedPrompt -> handleCommand(selectedPrompt) }
+        val closeBar = TextView(this).apply {
+            text = "‹  CLOSE VISUAL  •  RETURN TO ATLAS"
+            textSize = 11f
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(Color.rgb(0, 245, 145))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply { setColor(Color.rgb(4, 34, 25)); cornerRadius = dp(12).toFloat(); setStroke(dp(1), Color.rgb(0, 150, 92)) }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { closeVisualWorkspace() }
+        }
+        visualContainer.addView(closeBar, LinearLayout.LayoutParams(-1, dp(44)))
+        visualContainer.addView(renderer.createView(payload, expanded = true), LinearLayout.LayoutParams(-1, 0, 1f))
+        visualOpen = true
+        visualContainer.visibility = View.VISIBLE
+        orbView.visibility = View.VISIBLE
+        orbView.layoutParams = FrameLayout.LayoutParams(dp(66), dp(66), Gravity.TOP or Gravity.END).apply { topMargin = dp(8); marginEnd = dp(8) }
+        visualContainer.bringToFront()
+        orbView.bringToFront()
+        orbView.setOnClickListener { closeVisualWorkspace() }
+    }
+
+
+    // Voice-first controls for the currently displayed visual.
+    private fun visualVoiceItems(payload: JSONObject): List<String> {
+        return when (payload.optString("type").lowercase(Locale.US)) {
+            "chart" -> {
+                val labels = payload.optJSONArray("labels") ?: JSONArray()
+                val values = payload.optJSONArray("values") ?: JSONArray()
+                (0 until minOf(labels.length(), values.length(), 20)).map { i ->
+                    "${labels.optString(i)}: ${values.optString(i)}"
+                }
+            }
+            "model3d" -> listOf("Interactive 3D model. Drag to rotate and pinch to zoom.")
+            "imagegallery" -> {
+                val images = payload.optJSONArray("images") ?: JSONArray()
+                (0 until minOf(images.length(), 20)).map { i ->
+                    val image = images.optJSONObject(i) ?: JSONObject()
+                    val title = image.optString("title", "Reference image " + (i + 1))
+                    val description = image.optString("description")
+                    if (description.isBlank()) title else title + ". " + description
+                }
+            }
+            "diagram" -> {
+                val nodes = payload.optJSONArray("nodes") ?: JSONArray()
+                (0 until minOf(nodes.length(), 20)).map { i ->
+                    val node = nodes.optJSONObject(i) ?: JSONObject()
+                    val label = node.optString("label", "Concept ${i + 1}")
+                    val description = node.optString("description")
+                    if (description.isBlank()) label else "$label. $description"
+                }
+            }
+            "table", "matrix" -> {
+                val rows = payload.optJSONArray("rows") ?: JSONArray()
+                (0 until minOf(rows.length(), 20)).map { i ->
+                    val row = rows.optJSONArray(i)
+                    if (row != null) (0 until minOf(row.length(), 8)).joinToString(", ") { j -> row.optString(j) }
+                    else rows.optString(i)
+                }
+            }
+            else -> {
+                val items = payload.optJSONArray("items") ?: JSONArray()
+                (0 until minOf(items.length(), 20)).map { i ->
+                    val item = items.optJSONObject(i) ?: JSONObject()
+                    val title = item.optString("title", "Item ${i + 1}")
+                    val value = item.optString("value")
+                    val description = item.optString("description")
+                    listOf(title, value, description).filter { it.isNotBlank() }.joinToString(". ")
+                }
+            }
+        }
+    }
+
+    private fun handleVisualVoiceCommand(command: String): Boolean {
+        if (!visualOpen) return false
+        val payload = activeVisualPayload ?: return false
+        val normalized = command.lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val items = visualVoiceItems(payload)
+        if (items.isEmpty()) return false
+
+        if (normalized in setOf("read visual", "read this visual", "read the visual", "describe visual",
+                "describe this visual", "explain visual", "explain this visual", "read chart", "describe chart")) {
+            val title = payload.optString("title", "this visual")
+            visualVoiceIndex = 0
+            val overview = payload.optString("subtitle").takeIf { it.isNotBlank() }
+            speak(buildString {
+                append(title).append(". ")
+                if (overview != null) append(overview).append(". ")
+                append("There are ").append(items.size).append(" entries. ")
+                append(items.take(3).joinToString(". "))
+                if (items.size > 3) append(". Say next item to continue.")
+            })
+            return true
+        }
+
+        if (normalized in setOf("next", "next item", "read next", "next entry", "continue reading")) {
+            visualVoiceIndex = (visualVoiceIndex + 1).coerceAtMost(items.lastIndex)
+            lastVisualVoiceText = items[visualVoiceIndex]
+            speak("Item ${visualVoiceIndex + 1} of ${items.size}. ${lastVisualVoiceText}")
+            return true
+        }
+        if (normalized in setOf("previous", "previous item", "go back", "read previous")) {
+            visualVoiceIndex = (visualVoiceIndex - 1).coerceAtLeast(0)
+            lastVisualVoiceText = items[visualVoiceIndex]
+            speak("Item ${visualVoiceIndex + 1} of ${items.size}. ${lastVisualVoiceText}")
+            return true
+        }
+        if (normalized in setOf("repeat", "repeat that", "read that again")) {
+            speak(lastVisualVoiceText.ifBlank { items[visualVoiceIndex.coerceIn(items.indices)] })
+            return true
+        }
+        val numberWords = mapOf("one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
+            "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10)
+        val match = Regex("^(?:read |explain |open )?(?:item |entry |number )?(\\d+|one|two|three|four|five|six|seven|eight|nine|ten)$").matchEntire(normalized)
+        val requested = match?.groupValues?.get(1)?.let { it.toIntOrNull() ?: numberWords[it] }
+        if (requested != null && requested in 1..items.size) {
+            visualVoiceIndex = requested - 1
+            lastVisualVoiceText = items[visualVoiceIndex]
+            speak("Item $requested of ${items.size}. ${lastVisualVoiceText}")
+            return true
+        }
+        return false
+    }
+
+    private fun closeVisualWorkspace() {
+        if (!::visualContainer.isInitialized || !::orbView.isInitialized) return
+        visualOpen = false
+        activeVisualPayload = null
+        visualVoiceIndex = 0
+        lastVisualVoiceText = ""
+        visualContainer.visibility = View.GONE
+        visualContainer.removeAllViews()
+        orbView.visibility = View.VISIBLE
+        orbView.setOnClickListener(null)
+        orbView.layoutParams = FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)
+        orbView.bringToFront()
     }
 
     private fun showSuggestions(suggestions: List<String>) {
@@ -1359,6 +1872,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onInit(status: Int) {
+        ttsInitializationCompleted = true
+        mainHandler.removeCallbacks(ttsStartupTimeout)
+
         if (status == TextToSpeech.SUCCESS) {
             val languageResult = textToSpeech.setLanguage(Locale.US)
 
