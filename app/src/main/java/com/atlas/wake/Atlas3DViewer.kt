@@ -28,6 +28,7 @@ import kotlin.math.sin
 class Atlas3DViewer(private val context: Context) {
     private val density = context.resources.displayMetrics.density
     private fun dp(value: Int) = (value * density).toInt()
+    private fun dp(value: Float) = (value * density).toInt()
 
     fun createView(title: String, modelUrl: String): View {
         val root = FrameLayout(context).apply {
