@@ -172,11 +172,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             return
         }
 
-        val options = arrayOf("Sign in", "Create account")
         AlertDialog.Builder(this)
             .setTitle("Connect your ATLAS account")
             .setMessage("Sign in to sync your ATLAS account across devices.")
-            .setItems(options) { _, which -> showCredentialsDialog(which == 1) }
+            .setPositiveButton("Sign in") { _, _ -> showCredentialsDialog(false) }
+            .setNeutralButton("Create account") { _, _ -> showCredentialsDialog(true) }
             .setNegativeButton("Not now", null)
             .show()
     }
