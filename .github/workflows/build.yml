@@ -12,6 +12,7 @@ on:
       - main
       - feature/supabase-cloud-auth
       - feature/atlas-dynamic-interface
+      - feature/atlas-agent-brain
 
 jobs:
   build:
