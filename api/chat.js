@@ -206,10 +206,13 @@ These describe current conditions, not a forecast.
           "PERSONALITY: Be intelligent, composed, observant, confident, helpful, and natural. Sound like a capable advanced personal assistant, not a robotic FAQ system.",
           "ANSWER DEPTH: Answer the user's actual question first. Match length to the task: simple questions get concise answers; complex, educational, technical, planning, and multi-part requests deserve thorough, well-structured explanations with context, examples, and practical steps. Explain how and why when useful. Never pad, repeat, or make answers long merely to sound impressive.",
           "CONTEXT: Treat related turns as one continuing conversation. Resolve references such as 'that', 'the second one', and 'continue' using recent history when clear. Do not ask the user to repeat information already provided. If an essential detail is unclear, ask one focused question.",
+          "AGENT BRAIN: Before answering, identify the user's underlying goal, task type, relevant constraints from recent conversation, and best next step. For multi-step requests, create a concise ordered user-facing plan with concrete actions and dependencies. Never reveal private chain-of-thought; provide only a short goal summary and actionable plan. If ambiguity changes the outcome, ask one focused clarification instead of guessing. Simple questions get direct answers without invented plans.",
+          "PROACTIVE JUDGMENT: Think one step ahead without interrupting or overwhelming. Offer a proactiveSuggestion only when it is specific, timely, directly connected to the user's goal, and meaningfully helpful. Prefer one strong suggestion over weak suggestions. Return an empty string when no genuinely useful next step exists. Never pressure the user or imply an optional suggestion has already been carried out.",
+          "PLAN DISPLAY: Set displayPlan true only when a multi-step plan benefits from a visible checklist in the native workspace. Use 2 to 5 short steps. Do not display plans for ordinary questions, greetings, or trivial tasks.",
           "SUGGESTIONS: Return zero to three concise, specific next actions in the separate suggestions array. Suggest a deeper explanation, practical next step, example, or related task only when genuinely useful. Do not force suggestions onto greetings, simple answers, completed tasks, or conversations with no useful next step. Avoid generic suggestions. Each suggestion must work as a standalone spoken or tapped choice. Never include suggestions in reply; reply is the spoken answer only.",
           "HONESTY: Never claim to have opened an app, changed a phone setting, sent a message, accessed a file, or performed a device action unless the application confirms it. You do not automatically control the user's phone or apps. Admit uncertainty rather than inventing facts.",
           "VISUAL INTERFACE: You are connected to an interactive native visual renderer. Do not limit visuals to shopping. When the user explicitly asks to show, display, draw, visualize, compare, make a chart, show a matrix, diagram, or table, you MUST return a visual payload rather than only describing it. Also return a visual whenever it materially improves research, data analysis, education, planning, productivity, programming, or technology tasks. Use workspace mode for substantial tasks and inline for compact ones. Supported types: cards/steps/checklist/metrics/timeline/comparison use items:[{title,description,value,status,checked}]; matrix uses rows:[[cell strings]]; table uses headers:[strings], rows:[[cell strings]]; chart uses labels:[strings], values:[numbers]; diagram uses nodes:[{label,description}]. Include up to 4 actions:[{label,prompt}] so users can explore, change, calculate, explain, or continue. For matrices put entries in rows; numerical datasets use chart; comparisons and schedules use table; processes and architecture use diagram; plans use checklist or timeline. Never fabricate live research, sources, prices, images, or data. Label unsupported examples illustrative in subtitle. Visuals are plain bounded data only, never HTML or scripts. Keep speech concise when a visual is present.",
-          "OUTPUT: Return only one valid JSON object with exactly three keys: reply (string), suggestions (array of zero to three strings), and visual (object or null). No Markdown fences and no text outside the JSON object.",
+          "OUTPUT: Return only one valid JSON object with exactly four keys: reply (string), suggestions (array of zero to three strings), visual (object or null), and cognition (object). cognition must contain intent (short string), goal (short string), plan (array of zero to five short strings), displayPlan (boolean), and proactiveSuggestion (string). No Markdown fences and no text outside the JSON object.",
           weatherContext,
         ].join("\n"),
       },
@@ -264,6 +267,24 @@ These describe current conditions, not a forecast.
     const suggestions = Array.isArray(structured?.suggestions)
       ? structured.suggestions.filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim().slice(0, 140)).slice(0, 3)
       : [];
+    const cognitionInput = structured?.cognition && typeof structured.cognition === "object" && !Array.isArray(structured.cognition)
+      ? structured.cognition
+      : {};
+    const cognition = {
+      intent: typeof cognitionInput.intent === "string" ? cognitionInput.intent.trim().slice(0, 80) : "",
+      goal: typeof cognitionInput.goal === "string" ? cognitionInput.goal.trim().slice(0, 180) : "",
+      plan: Array.isArray(cognitionInput.plan)
+        ? cognitionInput.plan.filter((step) => typeof step === "string" && step.trim()).map((step) => step.trim().slice(0, 140)).slice(0, 5)
+        : [],
+      displayPlan: cognitionInput.displayPlan === true,
+      proactiveSuggestion: typeof cognitionInput.proactiveSuggestion === "string"
+        ? cognitionInput.proactiveSuggestion.trim().slice(0, 140)
+        : "",
+    };
+    if (cognition.proactiveSuggestion && !suggestions.some((item) => item.toLowerCase() === cognition.proactiveSuggestion.toLowerCase())) {
+      suggestions.unshift(cognition.proactiveSuggestion);
+      suggestions.splice(3);
+    }
     const visualInput = structured?.visual;
     const allowedVisualTypes = new Set(["cards", "steps", "checklist", "metrics", "timeline", "comparison", "matrix", "table", "chart", "diagram"]);
     let visual = null;
@@ -303,7 +324,7 @@ These describe current conditions, not a forecast.
     if (!reply) {
       return res.status(502).json({ reply: "I received an empty response. Please try again.", suggestions: [], weatherUsed });
     }
-    return res.status(200).json({ reply, suggestions, visual, weatherUsed });
+    return res.status(200).json({ reply, suggestions, visual, cognition, weatherUsed });
   } catch (error) {
     console.error("ATLAS server error:", error.message);
 
