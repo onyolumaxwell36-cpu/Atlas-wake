@@ -5,6 +5,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/production-account-api
   push:
     branches:
       - main
@@ -19,10 +20,6 @@ jobs:
 
       - name: Set up Java
         uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
