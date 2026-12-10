@@ -1141,7 +1141,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             responseText.text = "Searching for actual illustrations and reference images..."
         }
         thread {
-            val imagePayload = AtlasVisualSearch.search(message)
+            val imageQuery = if (message.contains(Regex("\\bheart\\b", RegexOption.IGNORE_CASE))) {
+                "human heart anatomy labelled diagram four chambers aorta pulmonary artery pulmonary veins"
+            } else {
+                message
+            }
+            val imagePayload = AtlasVisualSearch.search(imageQuery)
             val displayed = imagePayload ?: fallback
             val reply = if (imagePayload != null) {
                 "I found reference images for your topic. Tap an image to inspect it or open its source."
@@ -1224,12 +1229,23 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 "Secondary consumer" to "A predator eats the primary consumer.",
                 "Decomposers" to "Organisms break down remains and recycle nutrients."
             )
-            text.contains("heart") -> nodes(
-                "Body tissues" to "Blood returning from the body enters the right side of the heart.",
-                "Right side" to "Pumps blood to the lungs.",
-                "Lungs" to "Blood releases carbon dioxide and receives oxygen.",
-                "Left side" to "Pumps oxygen-rich blood around the body."
-            )
+            text.contains("heart") -> {
+                payload.put("title", "Human Heart — Anatomy and Blood Flow")
+                payload.put("subtitle", "Four chambers and the route blood follows through the heart and lungs.")
+                nodes(
+                    "Superior and inferior vena cava" to "Bring oxygen-poor blood from the body into the right atrium.",
+                    "Right atrium" to "Receives oxygen-poor blood returning from the body.",
+                    "Tricuspid valve" to "Allows blood to pass from the right atrium into the right ventricle.",
+                    "Right ventricle" to "Pumps oxygen-poor blood toward the lungs.",
+                    "Pulmonary artery" to "Carries blood from the right ventricle to the lungs.",
+                    "Lungs" to "Blood releases carbon dioxide and receives oxygen.",
+                    "Pulmonary veins" to "Return oxygen-rich blood from the lungs to the left atrium.",
+                    "Left atrium" to "Receives oxygen-rich blood from the lungs.",
+                    "Mitral valve" to "Allows blood to pass into the left ventricle.",
+                    "Left ventricle" to "Pumps oxygen-rich blood out to the body.",
+                    "Aorta" to "Carries oxygen-rich blood from the left ventricle to the body."
+                )
+            }
             text.contains("computer") -> nodes(
                 "Input" to "Keyboard, mouse or another device sends data into the computer.",
                 "Processing" to "The CPU follows instructions and processes data.",
@@ -1340,10 +1356,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun askAtlas(message: String) {
         val normalizedVisualCommand = message.lowercase(Locale.US)
-        val explicit3D = normalizedVisualCommand.contains(Regex("\\b(3d|three[- ]dimensional|holographic|hologram)\\b"))
-        val visualVerb = normalizedVisualCommand.contains(Regex("\\b(show|display|render|project|visualize|visualise|illustrate|draw)\\b"))
-        val structuredVisual = normalizedVisualCommand.contains(Regex("\\b(chart|graph|table|matrix|mind map|flowchart|timeline)\\b"))
-        val asksFor3D = explicit3D || (visualVerb && !structuredVisual)
+        // Ordinary "show/display/draw" requests belong to the standard visual
+        // workspace. Only an explicit 3D or hologram request should launch Filament.
+        val asksFor3D = normalizedVisualCommand.contains(
+            Regex("\\b(3d|three[- ]dimensional|holographic|hologram)\\b")
+        )
         if (asksFor3D) {
             val topic = Atlas3DModelSearch.extractTopic(message)
             searchAndDisplay3DModel(message, topic)
