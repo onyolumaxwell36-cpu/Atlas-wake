@@ -1631,13 +1631,23 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         visualContainer.addView(closeBar, LinearLayout.LayoutParams(-1, dp(44)))
         visualContainer.addView(renderer.createView(payload, expanded = true), LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // Transform the conversation canvas into a full-screen visual workspace.
+        // The orb becomes a persistent side dock instead of covering the projection.
+        android.transition.TransitionManager.beginDelayedTransition(mainColumn)
+        setConversationChromeVisible(false)
         visualOpen = true
         visualContainer.visibility = View.VISIBLE
+        visualContainer.layoutParams = FrameLayout.LayoutParams(-1, -1).apply {
+            marginEnd = dp(84)
+        }
         orbView.visibility = View.VISIBLE
-        orbView.layoutParams = FrameLayout.LayoutParams(dp(66), dp(66), Gravity.TOP or Gravity.END).apply { topMargin = dp(8); marginEnd = dp(8) }
+        orbView.layoutParams = FrameLayout.LayoutParams(dp(72), dp(72),
+            Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(5) }
         visualContainer.bringToFront()
         orbView.bringToFront()
         orbView.setOnClickListener { closeVisualWorkspace() }
+        orbView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260L).start()
     }
 
 
@@ -1751,12 +1761,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         activeVisualPayload = null
         visualVoiceIndex = 0
         lastVisualVoiceText = ""
+        android.transition.TransitionManager.beginDelayedTransition(mainColumn)
         visualContainer.visibility = View.GONE
         visualContainer.removeAllViews()
+        visualContainer.layoutParams = FrameLayout.LayoutParams(-1, -1)
         orbView.visibility = View.VISIBLE
         orbView.setOnClickListener(null)
         orbView.layoutParams = FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)
+        orbView.alpha = 1f
+        orbView.scaleX = 1f
+        orbView.scaleY = 1f
+        setConversationChromeVisible(true)
         orbView.bringToFront()
+    }
+
+    private fun setConversationChromeVisible(visible: Boolean) {
+        if (!::mainColumn.isInitialized) return
+        // createInterface adds: title, status, account, visual stage, response, suggestions.
+        listOf(0, 1, 2, 4).forEach { index ->
+            mainColumn.getChildAt(index)?.visibility = if (visible) View.VISIBLE else View.GONE
+        }
+        suggestionContainer.visibility =
+            if (visible && pendingSuggestions.isNotEmpty()) View.VISIBLE else View.GONE
     }
 
     private fun showSuggestions(suggestions: List<String>) {
