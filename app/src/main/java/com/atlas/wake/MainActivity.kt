@@ -1388,12 +1388,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun askAtlas(message: String) {
         val normalizedVisualCommand = message.lowercase(Locale.US)
-        // Ordinary "show/display/draw" requests belong to the standard visual
-        // workspace. Only an explicit 3D or hologram request should launch Filament.
         val asksFor3D = normalizedVisualCommand.contains(
             Regex("\\b(3d|three[- ]dimensional|holographic|hologram)\\b")
         )
-        if (asksFor3D) {
+        val asksForObjectImage = normalizedVisualCommand.contains(
+            Regex("\\b(show|display|find|picture|photo|image|render|project)\\b")
+        ) && normalizedVisualCommand.contains(
+            Regex("\\b(of|me|picture|photo|image)\\b")
+        ) && !normalizedVisualCommand.contains(
+            Regex("\\b(diagram|chart|graph|table|flowchart|mind[ -]?map|infographic|map|timeline|checklist)\\b")
+        )
+
+        // Suitable object-image requests now try the 3D route automatically.
+        // Educational diagrams, charts, maps and other structured visuals remain 2D.
+        if (asksFor3D || asksForObjectImage) {
             val topic = Atlas3DModelSearch.extractTopic(message)
             searchAndDisplay3DModel(message, topic)
             return
