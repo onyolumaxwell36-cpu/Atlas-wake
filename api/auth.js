@@ -1,4 +1,7 @@
-const SUPABASE_URL = process.env.SUPABASE_URL;
+// Accept either the Supabase project root URL or the REST URL copied from
+// the dashboard (which may end in /rest/v1). Auth endpoints live at /auth/v1.
+const RAW_SUPABASE_URL = (process.env.SUPABASE_URL || "").trim().replace(/\\/+$/, "");
+const SUPABASE_URL = RAW_SUPABASE_URL.replace(/\\/rest\\/v1$/i, "");
 const SUPABASE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY;
 
 export default async function handler(req, res) {
