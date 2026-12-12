@@ -5,6 +5,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/production-account-api
   push:
     branches:
       - main
