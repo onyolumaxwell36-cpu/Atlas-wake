@@ -46,6 +46,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingSuggestions: List<String> = emptyList()
 
     private lateinit var accountStatusText: TextView
+    private val ownerPreferences by lazy { getSharedPreferences("atlas_owner_preferences", MODE_PRIVATE) }
+    @Volatile private var ownerTitle: String = ""
     private val sessionStore by lazy { AtlasSessionStore(this) }
     @Volatile private var currentSession: AtlasSession? = null
     @Volatile private var cloudConversationId: String? = null
