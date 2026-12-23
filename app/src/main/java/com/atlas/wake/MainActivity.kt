@@ -43,6 +43,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var responseText: TextView
     private lateinit var orbView: AtlasOrbView
     private lateinit var suggestionContainer: LinearLayout
+    private lateinit var visualContainer: LinearLayout
+    private lateinit var atlasTitleView: TextView
+    private var visualWorkspaceOpen = false
     private var pendingSuggestions: List<String> = emptyList()
 
     private lateinit var accountStatusText: TextView
@@ -58,6 +61,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private var ttsReady = false
     private var isAtlasSpeaking = false
+    @Volatile private var activeMediaPlayer: android.media.MediaPlayer? = null
+    @Volatile private var voiceRequestId: Long = 0L
     private var restartingListening = false
     private var stopListenerRestartPending = false
     private var activityInBackground = false
@@ -252,7 +257,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         setContentView(root)
 
-        val title = TextView(this).apply {
+        atlasTitleView = TextView(this).apply {
             text = "ATLAS"
             textSize = 27f
             setTextColor(Color.rgb(0, 255, 132))
@@ -261,7 +266,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             letterSpacing = 0.18f
         }
         root.addView(
-            title,
+            atlasTitleView,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(42)
@@ -348,6 +353,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         )
+        visualContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        root.addView(visualContainer, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
     }
 
     private fun cloudPayload(action: String) = JSONObject().put("action", action)
@@ -817,7 +830,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun stopAtlasSpeaking() {
-        if (!isAtlasSpeaking) return
+        if (!isAtlasSpeaking && activeMediaPlayer == null) return
+        voiceRequestId++
+        try { activeMediaPlayer?.stop() } catch (_: Exception) {}
+        try { activeMediaPlayer?.release() } catch (_: Exception) {}
+        activeMediaPlayer = null
 
         // Set the flag first so that the TTS completion callback
         // cannot restart the stop listener after interruption.
@@ -1015,6 +1032,65 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     // GROQ BACKEND
     // ---------------------------------------------------------
 
+    private fun showVisualResult(payload: JSONObject?) {
+        if (payload == null) return
+        val type = payload.optString("type", "cards")
+        val valid = when (type) {
+            "matrix" -> (payload.optJSONArray("rows")?.length() ?: 0) > 0
+            "table" -> (payload.optJSONArray("headers")?.length() ?: 0) > 0 && (payload.optJSONArray("rows")?.length() ?: 0) > 0
+            "chart" -> (payload.optJSONArray("labels")?.length() ?: 0) > 0 && (payload.optJSONArray("values")?.length() ?: 0) > 0
+            "diagram" -> (payload.optJSONArray("nodes")?.length() ?: 0) > 0
+            else -> (payload.optJSONArray("items")?.length() ?: 0) > 0
+        }
+        if (!valid) return
+        visualContainer.removeAllViews()
+        val closeBar = TextView(this).apply {
+            text = "‹  CLOSE DISPLAY  •  RETURN TO ATLAS"
+            textSize = 11f
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(Color.rgb(0, 245, 145))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(4, 34, 25))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.rgb(0, 150, 92))
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { closeVisualWorkspace() }
+        }
+        visualContainer.addView(closeBar, LinearLayout.LayoutParams(-1, dp(44)))
+        val renderer = AtlasVisualRenderer(this) { prompt -> handleCommand(prompt) }
+        visualContainer.addView(renderer.createView(payload, expanded = true),
+            LinearLayout.LayoutParams(-1, 0, 1f))
+        visualWorkspaceOpen = true
+        atlasTitleView.visibility = View.GONE
+        accountStatusText.visibility = View.GONE
+        responseText.visibility = View.GONE
+        suggestionContainer.visibility = View.GONE
+        orbView.visibility = View.VISIBLE
+        orbView.layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply { gravity = Gravity.END }
+        visualContainer.visibility = View.VISIBLE
+        statusText.text = "ATLAS • HOLOGRAPHIC WORKSPACE"
+    }
+
+    private fun closeVisualWorkspace() {
+        visualWorkspaceOpen = false
+        visualContainer.removeAllViews()
+        visualContainer.visibility = View.GONE
+        atlasTitleView.visibility = View.VISIBLE
+        accountStatusText.visibility = View.VISIBLE
+        responseText.visibility = View.VISIBLE
+        orbView.visibility = View.VISIBLE
+        orbView.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        )
+        suggestionContainer.visibility = if (pendingSuggestions.isNotEmpty()) View.VISIBLE else View.GONE
+        statusText.text = "ATLAS • ONLINE"
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     private fun askAtlas(message: String) {
         runOnUiThread {
             statusText.text = "ATLAS • THINKING"
@@ -1139,6 +1215,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                     reply + planText
                 } else reply
+                val visualPayload = json.optJSONObject("visual")
                 val suggestionsJson = json.optJSONArray("suggestions")
                 val suggestions = mutableListOf<String>()
                 if (suggestionsJson != null) {
@@ -1162,8 +1239,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
                 runOnUiThread {
                     showSuggestions(suggestions)
-                    speak(reply)
                     responseText.text = displayReply
+                    if (visualPayload != null) showVisualResult(visualPayload)
+                    else if (visualWorkspaceOpen) closeVisualWorkspace()
+                    speak(reply)
                 }
 
             } catch (e: Exception) {
@@ -1267,33 +1346,37 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     // ---------------------------------------------------------
 
     private fun speak(message: String) {
-    runOnUiThread {
-        responseText.text = message
-
-        if (!ttsReady) {
-            statusText.text = "ATLAS • VOICE NOT READY"
-            return@runOnUiThread
+        runOnUiThread {
+            responseText.text = message
+            if (!ttsReady) {
+                statusText.text = "ATLAS • VOICE NOT READY"
+                return@runOnUiThread
+            }
+            try { speechRecognizer?.cancel() } catch (_: Exception) {}
+            mainHandler.removeCallbacks(restartStopListener)
+            stopListenerRestartPending = false
+            destroyStopCommandListener()
+            isAtlasSpeaking = false
+            orbView.setSpeaking(false)
+            // Natural voice is an opt-in service. Local Android speech remains the fallback.
+            val session = currentSession
+            val enabled = getSharedPreferences("atlas_voice_preferences", MODE_PRIVATE)
+                .getBoolean("natural_voice_enabled", false)
+            if (enabled && session != null) {
+                val requestId = ++voiceRequestId
+                thread {
+                    val played = try { playNaturalVoice(message, session, requestId) } catch (_: Exception) { false }
+                    if (!played && requestId == voiceRequestId && !isFinishing) runOnUiThread { speakLocally(message) }
+                }
+            } else {
+                speakLocally(message)
+            }
         }
+    }
 
-        // Stop the main recognizer before speaking.
-        try {
-            speechRecognizer?.cancel()
-        } catch (_: Exception) {}
-
-        mainHandler.removeCallbacks(restartStopListener)
-        stopListenerRestartPending = false
-        destroyStopCommandListener()
-
-        isAtlasSpeaking = false
-        orbView.setSpeaking(false)
-
-        val result = textToSpeech.speak(
-            message,
-            TextToSpeech.QUEUE_FLUSH,
-            null,
-            "ATLAS_RESPONSE"
-        )
-
+    private fun speakLocally(message: String) {
+        if (!ttsReady || isFinishing) return
+        val result = textToSpeech.speak(message, TextToSpeech.QUEUE_FLUSH, null, "ATLAS_RESPONSE")
         if (result == TextToSpeech.ERROR) {
             statusText.text = "ATLAS • TTS ERROR"
             isAtlasSpeaking = false
@@ -1303,7 +1386,73 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             statusText.text = "ATLAS • PREPARING VOICE"
         }
     }
+
+    private fun playNaturalVoice(message: String, session: AtlasSession, requestId: Long): Boolean {
+        // Endpoint returns WAV audio. Chunks keep requests small and allow a local fallback.
+        val chunks = message.split(Regex("(?<=[.!?])\\s+")).flatMap { sentence ->
+            if (sentence.length <= 180) listOf(sentence) else sentence.chunked(180)
+        }.filter { it.isNotBlank() }.take(12)
+        if (chunks.isEmpty()) return false
+        val audioFiles = mutableListOf<java.io.File>()
+        try {
+            for (chunk in chunks) {
+                val connection = (URL("https://atlas-wake.vercel.app/api/speech").openConnection() as HttpURLConnection)
+                try {
+                    connection.requestMethod = "POST"
+                    connection.connectTimeout = 10000
+                    connection.readTimeout = 25000
+                    connection.doOutput = true
+                    connection.setRequestProperty("Content-Type", "application/json")
+                    connection.setRequestProperty("Authorization", "Bearer ${session.accessToken}")
+                    val body = JSONObject().put("input", chunk).put("voice", "troy")
+                    connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                    if (connection.responseCode !in 200..299) return false
+                    val file = java.io.File.createTempFile("atlas-voice-", ".wav", cacheDir)
+                    connection.inputStream.use { input -> file.outputStream().use { input.copyTo(it) } }
+                    audioFiles.add(file)
+                } finally { connection.disconnect() }
+            }
+            for (file in audioFiles) {
+                if (isFinishing || Thread.currentThread().isInterrupted || requestId != voiceRequestId) return false
+                val player = android.media.MediaPlayer()
+                try {
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    var failed = false
+                    runOnUiThread {
+                        try {
+                            if (requestId != voiceRequestId || isFinishing) { failed = true; latch.countDown(); return@runOnUiThread }
+                            activeMediaPlayer = player
+                            player.setDataSource(file.absolutePath)
+                            player.setOnPreparedListener {
+                                isAtlasSpeaking = true
+                                statusText.text = "ATLAS • SPEAKING"
+                                orbView.setSpeaking(true)
+                                startStopCommandListener()
+                                it.start()
+                            }
+                            player.setOnCompletionListener {
+                                isAtlasSpeaking = false
+                                orbView.setSpeaking(false)
+                                activeMediaPlayer = null
+                                latch.countDown()
+                            }
+                            player.setOnErrorListener { _, _, _ -> failed = true; latch.countDown(); true }
+                            player.prepareAsync()
+                        } catch (_: Exception) { failed = true; latch.countDown() }
+                    }
+                    val completed = latch.await(35, java.util.concurrent.TimeUnit.SECONDS)
+                    if (!completed || failed || requestId != voiceRequestId) return false
+                } finally {
+                    try { player.stop() } catch (_: Exception) {}
+                    if (activeMediaPlayer === player) activeMediaPlayer = null
+                    try { player.release() } catch (_: Exception) {}
+                }
+            }
+            return true
+        } finally { audioFiles.forEach { try { it.delete() } catch (_: Exception) {} } }
     }
+
+
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
@@ -1361,6 +1510,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         isAtlasSpeaking = false
+        voiceRequestId++
+        try { activeMediaPlayer?.stop() } catch (_: Exception) {}
+        try { activeMediaPlayer?.release() } catch (_: Exception) {}
+        activeMediaPlayer = null
 
         mainHandler.removeCallbacksAndMessages(null)
 
