@@ -1071,6 +1071,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val requestBody = JSONObject().apply {
                     put("message", message)
                     put("history", history)
+                    put("ownerTitle", ownerTitle)
                 }
 
                 connection.outputStream.use { output ->
@@ -1122,6 +1123,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "reply",
                     "I received an empty response from my server."
                 )
+                val cognition = json.optJSONObject("cognition")
+                val plan = cognition?.optJSONArray("plan")
+                val displayPlan = cognition?.optBoolean("displayPlan", false) == true &&
+                    plan != null && plan.length() >= 2
+                val displayReply = if (displayPlan) {
+                    val goal = cognition?.optString("goal", "").orEmpty().trim()
+                    val planText = buildString {
+                        append("\\n\\nATLAS ACTION PLAN")
+                        if (goal.isNotBlank()) append("\\n").append(goal)
+                        for (index in 0 until minOf(plan!!.length(), 5)) {
+                            val step = plan.optString(index).trim()
+                            if (step.isNotBlank()) append("\\n").append(index + 1).append(". ").append(step)
+                        }
+                    }
+                    reply + planText
+                } else reply
                 val suggestionsJson = json.optJSONArray("suggestions")
                 val suggestions = mutableListOf<String>()
                 if (suggestionsJson != null) {
@@ -1146,6 +1163,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 runOnUiThread {
                     showSuggestions(suggestions)
                     speak(reply)
+                    responseText.text = displayReply
                 }
 
             } catch (e: Exception) {
