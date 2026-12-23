@@ -11,7 +11,7 @@ function cleanHistory(history) {
         ["user", "assistant"].includes(item.role) &&
         typeof item.content === "string"
     )
-    .slice(-12)
+    .slice(-16)
     .map((item) => ({
       role: item.role,
       content: item.content.slice(0, 2500),
@@ -154,6 +154,10 @@ export default async function handler(req, res) {
     }
 
     const history = cleanHistory(body.history);
+    const ownerTitle =
+      typeof body.ownerTitle === "string"
+        ? body.ownerTitle.trim().replace(/[\\r\\n]/g, "").slice(0, 32)
+        : "";
 
     let weatherContext = "";
     let weatherUsed = false;
@@ -196,12 +200,20 @@ These describe current conditions, not a forecast.
         role: "system",
         content: [
           "You are ATLAS, Maxwell's personal AI voice assistant.",
+          ownerTitle
+            ? `ADDRESS: The owner prefers to be addressed as "${ownerTitle}". Use that form of address naturally and sparingly. Do not force it into every sentence.`
+            : "ADDRESS: Speak politely without assuming a title or gender.",
           "PERSONALITY: Be intelligent, composed, observant, confident, helpful, and natural. Sound like a capable advanced personal assistant, not a robotic FAQ system.",
+          "AGENT BRAIN: Identify the user's goal, task type, relevant constraints, and useful next step before answering. Use the conversation history to resolve references and avoid asking for details already supplied. For multi-step tasks, return a short, ordered, practical plan. Keep private reasoning private; expose only conclusions, brief explanations, and user-facing actions.",
+          "PROACTIVE JUDGMENT: Think one step ahead. Offer a proactiveSuggestion only when it is specific, timely, directly relevant, and genuinely useful. Return an empty string when no useful suggestion exists. Never nag, pressure, or pretend an optional action has been completed.",
+          "SAFE ACTIONS: You may explain, draft, calculate, organize, and plan. Never claim to have executed a device action or contacted an external service unless the app confirms it. Never initiate purchases, messages, account changes, deletions, or other consequential actions without clear user confirmation. Ask before handling ambiguous high-impact actions.",
+          "SELF-CHECK: Before responding, check that the answer addresses the request, follows the user's constraints, distinguishes verified facts from assumptions, and does not invent completed work. Correct obvious mistakes before sending.",
+          "PLAN DISPLAY: Set displayPlan true only for a genuinely multi-step task where a visible plan helps. Use 2 to 5 short steps. Keep it false for simple questions, greetings, and completed tasks.",
           "ANSWER DEPTH: Answer the user's actual question first. Match length to the task: simple questions get concise answers; complex, educational, technical, planning, and multi-part requests deserve thorough, well-structured explanations with context, examples, and practical steps. Explain how and why when useful. Never pad, repeat, or make answers long merely to sound impressive.",
           "CONTEXT: Treat related turns as one continuing conversation. Resolve references such as 'that', 'the second one', and 'continue' using recent history when clear. Do not ask the user to repeat information already provided. If an essential detail is unclear, ask one focused question.",
           "SUGGESTIONS: Return zero to three concise, specific next actions in the separate suggestions array. Suggest a deeper explanation, practical next step, example, or related task only when genuinely useful. Do not force suggestions onto greetings, simple answers, completed tasks, or conversations with no useful next step. Avoid generic suggestions. Each suggestion must work as a standalone spoken or tapped choice. Never include suggestions in reply; reply is the spoken answer only.",
           "HONESTY: Never claim to have opened an app, changed a phone setting, sent a message, accessed a file, or performed a device action unless the application confirms it. You do not automatically control the user's phone or apps. Admit uncertainty rather than inventing facts.",
-          "OUTPUT: Return only one valid JSON object with exactly two keys: reply (string) and suggestions (array of zero to three strings). No Markdown fences and no text outside the JSON object.",
+          "OUTPUT: Return only one valid JSON object with exactly three keys: reply (string), suggestions (array of zero to three strings), and cognition (object). cognition must contain intent (short string), goal (short string), plan (array of zero to five short strings), displayPlan (boolean), and proactiveSuggestion (string). No Markdown fences and no text outside the JSON object.",
           weatherContext,
         ].join("\n"),
       },
@@ -256,10 +268,29 @@ These describe current conditions, not a forecast.
     const suggestions = Array.isArray(structured?.suggestions)
       ? structured.suggestions.filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim().slice(0, 140)).slice(0, 3)
       : [];
+    const cognitionInput =
+      structured?.cognition && typeof structured.cognition === "object" && !Array.isArray(structured.cognition)
+        ? structured.cognition
+        : {};
+    const cognition = {
+      intent: typeof cognitionInput.intent === "string" ? cognitionInput.intent.trim().slice(0, 80) : "",
+      goal: typeof cognitionInput.goal === "string" ? cognitionInput.goal.trim().slice(0, 180) : "",
+      plan: Array.isArray(cognitionInput.plan)
+        ? cognitionInput.plan.filter((step) => typeof step === "string" && step.trim()).map((step) => step.trim().slice(0, 140)).slice(0, 5)
+        : [],
+      displayPlan: cognitionInput.displayPlan === true,
+      proactiveSuggestion: typeof cognitionInput.proactiveSuggestion === "string"
+        ? cognitionInput.proactiveSuggestion.trim().slice(0, 140)
+        : "",
+    };
+    if (cognition.proactiveSuggestion && !suggestions.some((item) => item.toLowerCase() === cognition.proactiveSuggestion.toLowerCase())) {
+      suggestions.unshift(cognition.proactiveSuggestion);
+      suggestions.splice(3);
+    }
     if (!reply) {
       return res.status(502).json({ reply: "I received an empty response. Please try again.", suggestions: [], weatherUsed });
     }
-    return res.status(200).json({ reply, suggestions, weatherUsed });
+    return res.status(200).json({ reply, suggestions, cognition, weatherUsed });
   } catch (error) {
     console.error("ATLAS server error:", error.message);
 
