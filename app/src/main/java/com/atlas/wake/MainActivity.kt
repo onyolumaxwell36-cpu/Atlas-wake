@@ -61,6 +61,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private var ttsReady = false
     private var isAtlasSpeaking = false
+    @Volatile private var activeMediaPlayer: android.media.MediaPlayer? = null
+    @Volatile private var voiceRequestId: Long = 0L
     private var restartingListening = false
     private var stopListenerRestartPending = false
     private var activityInBackground = false
@@ -828,7 +830,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun stopAtlasSpeaking() {
-        if (!isAtlasSpeaking) return
+        if (!isAtlasSpeaking && activeMediaPlayer == null) return
+        voiceRequestId++
+        try { activeMediaPlayer?.stop() } catch (_: Exception) {}
+        try { activeMediaPlayer?.release() } catch (_: Exception) {}
+        activeMediaPlayer = null
 
         // Set the flag first so that the TTS completion callback
         // cannot restart the stop listener after interruption.
@@ -1357,9 +1363,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val enabled = getSharedPreferences("atlas_voice_preferences", MODE_PRIVATE)
                 .getBoolean("natural_voice_enabled", false)
             if (enabled && session != null) {
+                val requestId = ++voiceRequestId
                 thread {
-                    val played = try { playNaturalVoice(message, session) } catch (_: Exception) { false }
-                    if (!played) runOnUiThread { speakLocally(message) }
+                    val played = try { playNaturalVoice(message, session, requestId) } catch (_: Exception) { false }
+                    if (!played && requestId == voiceRequestId && !isFinishing) runOnUiThread { speakLocally(message) }
                 }
             } else {
                 speakLocally(message)
@@ -1380,7 +1387,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun playNaturalVoice(message: String, session: AtlasSession): Boolean {
+    private fun playNaturalVoice(message: String, session: AtlasSession, requestId: Long): Boolean {
         // Endpoint returns WAV audio. Chunks keep requests small and allow a local fallback.
         val chunks = message.split(Regex("(?<=[.!?])\\s+")).flatMap { sentence ->
             if (sentence.length <= 180) listOf(sentence) else sentence.chunked(180)
@@ -1406,13 +1413,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 } finally { connection.disconnect() }
             }
             for (file in audioFiles) {
-                if (isFinishing || Thread.currentThread().isInterrupted) return false
+                if (isFinishing || Thread.currentThread().isInterrupted || requestId != voiceRequestId) return false
                 val player = android.media.MediaPlayer()
                 try {
                     val latch = java.util.concurrent.CountDownLatch(1)
                     var failed = false
                     runOnUiThread {
                         try {
+                            if (requestId != voiceRequestId || isFinishing) { failed = true; latch.countDown(); return@runOnUiThread }
+                            activeMediaPlayer = player
                             player.setDataSource(file.absolutePath)
                             player.setOnPreparedListener {
                                 isAtlasSpeaking = true
@@ -1424,16 +1433,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             player.setOnCompletionListener {
                                 isAtlasSpeaking = false
                                 orbView.setSpeaking(false)
+                                activeMediaPlayer = null
                                 latch.countDown()
                             }
                             player.setOnErrorListener { _, _, _ -> failed = true; latch.countDown(); true }
                             player.prepareAsync()
                         } catch (_: Exception) { failed = true; latch.countDown() }
                     }
-                    latch.await(35, java.util.concurrent.TimeUnit.SECONDS)
-                    if (failed) return false
+                    val completed = latch.await(35, java.util.concurrent.TimeUnit.SECONDS)
+                    if (!completed || failed || requestId != voiceRequestId) return false
                 } finally {
                     try { player.stop() } catch (_: Exception) {}
+                    if (activeMediaPlayer === player) activeMediaPlayer = null
                     try { player.release() } catch (_: Exception) {}
                 }
             }
@@ -1499,6 +1510,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         isAtlasSpeaking = false
+        voiceRequestId++
+        try { activeMediaPlayer?.stop() } catch (_: Exception) {}
+        try { activeMediaPlayer?.release() } catch (_: Exception) {}
+        activeMediaPlayer = null
 
         mainHandler.removeCallbacksAndMessages(null)
 
