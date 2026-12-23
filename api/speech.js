@@ -2,31 +2,52 @@ const GROQ_SPEECH_URL = "https://api.groq.com/openai/v1/audio/speech";
 const MODEL = "canopylabs/orpheus-v1-english";
 const VOICES = new Set(["austin", "daniel", "troy"]);
 
+const RAW_SUPABASE_URL = (process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
+const SUPABASE_URL = RAW_SUPABASE_URL.replace(/\/rest\/v1$/i, "");
+const SUPABASE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY;
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Use POST." });
   }
 
-  // Speech generation is deliberately opt-in so a deployment cannot incur
-  // provider usage until the account owner enables it in server settings.
   if (process.env.ATLAS_TTS_ENABLED !== "true") {
     return res.status(503).json({ error: "Natural voice is not enabled." });
   }
 
   const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) {
-    return res.status(503).json({ error: "Speech provider is not configured." });
+  if (!apiKey || !SUPABASE_URL || !SUPABASE_KEY) {
+    console.error("ATLAS speech or Supabase configuration is missing.");
+    return res.status(503).json({ error: "Speech service is not configured." });
   }
 
-  const input = typeof req.body?.input === "string" ? req.body.input.trim() : "";
-  if (!input || input.length > 200) {
-    return res.status(400).json({ error: "Speech text must contain 1 to 200 characters." });
+  const authorization = req.headers.authorization || "";
+  const accessToken = authorization.startsWith("Bearer ")
+    ? authorization.slice(7).trim()
+    : "";
+  if (!accessToken || accessToken.length > 8192) {
+    return res.status(401).json({ error: "Sign in to use natural voice." });
   }
-
-  const requestedVoice = typeof req.body?.voice === "string" ? req.body.voice : "";
-  const voice = VOICES.has(requestedVoice) ? requestedVoice : "troy";
 
   try {
+    const authResponse = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      headers: {
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+    if (!authResponse.ok) {
+      return res.status(401).json({ error: "Your ATLAS session has expired. Please sign in again." });
+    }
+
+    const input = typeof req.body?.input === "string" ? req.body.input.trim() : "";
+    if (!input || input.length > 200) {
+      return res.status(400).json({ error: "Speech text must contain 1 to 200 characters." });
+    }
+
+    const requestedVoice = typeof req.body?.voice === "string" ? req.body.voice : "";
+    const voice = VOICES.has(requestedVoice) ? requestedVoice : "troy";
+
     const response = await fetch(GROQ_SPEECH_URL, {
       method: "POST",
       headers: {
@@ -35,7 +56,7 @@ export default async function handler(req, res) {
       },
       body: JSON.stringify({
         model: MODEL,
-        input: `[professionally, confidently, naturally] ${input}`,
+        input,
         voice,
         response_format: "wav",
       }),
