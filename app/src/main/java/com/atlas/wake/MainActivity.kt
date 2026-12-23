@@ -1340,33 +1340,36 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     // ---------------------------------------------------------
 
     private fun speak(message: String) {
-    runOnUiThread {
-        responseText.text = message
-
-        if (!ttsReady) {
-            statusText.text = "ATLAS • VOICE NOT READY"
-            return@runOnUiThread
+        runOnUiThread {
+            responseText.text = message
+            if (!ttsReady) {
+                statusText.text = "ATLAS • VOICE NOT READY"
+                return@runOnUiThread
+            }
+            try { speechRecognizer?.cancel() } catch (_: Exception) {}
+            mainHandler.removeCallbacks(restartStopListener)
+            stopListenerRestartPending = false
+            destroyStopCommandListener()
+            isAtlasSpeaking = false
+            orbView.setSpeaking(false)
+            // Natural voice is an opt-in service. Local Android speech remains the fallback.
+            val session = currentSession
+            val enabled = getSharedPreferences("atlas_voice_preferences", MODE_PRIVATE)
+                .getBoolean("natural_voice_enabled", false)
+            if (enabled && session != null) {
+                thread {
+                    val played = try { playNaturalVoice(message, session) } catch (_: Exception) { false }
+                    if (!played) runOnUiThread { speakLocally(message) }
+                }
+            } else {
+                speakLocally(message)
+            }
         }
+    }
 
-        // Stop the main recognizer before speaking.
-        try {
-            speechRecognizer?.cancel()
-        } catch (_: Exception) {}
-
-        mainHandler.removeCallbacks(restartStopListener)
-        stopListenerRestartPending = false
-        destroyStopCommandListener()
-
-        isAtlasSpeaking = false
-        orbView.setSpeaking(false)
-
-        val result = textToSpeech.speak(
-            message,
-            TextToSpeech.QUEUE_FLUSH,
-            null,
-            "ATLAS_RESPONSE"
-        )
-
+    private fun speakLocally(message: String) {
+        if (!ttsReady || isFinishing) return
+        val result = textToSpeech.speak(message, TextToSpeech.QUEUE_FLUSH, null, "ATLAS_RESPONSE")
         if (result == TextToSpeech.ERROR) {
             statusText.text = "ATLAS • TTS ERROR"
             isAtlasSpeaking = false
@@ -1376,7 +1379,69 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             statusText.text = "ATLAS • PREPARING VOICE"
         }
     }
+
+    private fun playNaturalVoice(message: String, session: AtlasSession): Boolean {
+        // Endpoint returns WAV audio. Chunks keep requests small and allow a local fallback.
+        val chunks = message.split(Regex("(?<=[.!?])\\s+")).flatMap { sentence ->
+            if (sentence.length <= 180) listOf(sentence) else sentence.chunked(180)
+        }.filter { it.isNotBlank() }.take(12)
+        if (chunks.isEmpty()) return false
+        val audioFiles = mutableListOf<java.io.File>()
+        try {
+            for (chunk in chunks) {
+                val connection = (URL("https://atlas-wake.vercel.app/api/speech").openConnection() as HttpURLConnection)
+                try {
+                    connection.requestMethod = "POST"
+                    connection.connectTimeout = 10000
+                    connection.readTimeout = 25000
+                    connection.doOutput = true
+                    connection.setRequestProperty("Content-Type", "application/json")
+                    connection.setRequestProperty("Authorization", "Bearer ${session.accessToken}")
+                    val body = JSONObject().put("input", chunk).put("voice", "troy")
+                    connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                    if (connection.responseCode !in 200..299) return false
+                    val file = java.io.File.createTempFile("atlas-voice-", ".wav", cacheDir)
+                    connection.inputStream.use { input -> file.outputStream().use { input.copyTo(it) } }
+                    audioFiles.add(file)
+                } finally { connection.disconnect() }
+            }
+            for (file in audioFiles) {
+                if (isFinishing || Thread.currentThread().isInterrupted) return false
+                val player = android.media.MediaPlayer()
+                try {
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    var failed = false
+                    runOnUiThread {
+                        try {
+                            player.setDataSource(file.absolutePath)
+                            player.setOnPreparedListener {
+                                isAtlasSpeaking = true
+                                statusText.text = "ATLAS • SPEAKING"
+                                orbView.setSpeaking(true)
+                                startStopCommandListener()
+                                it.start()
+                            }
+                            player.setOnCompletionListener {
+                                isAtlasSpeaking = false
+                                orbView.setSpeaking(false)
+                                latch.countDown()
+                            }
+                            player.setOnErrorListener { _, _, _ -> failed = true; latch.countDown(); true }
+                            player.prepareAsync()
+                        } catch (_: Exception) { failed = true; latch.countDown() }
+                    }
+                    latch.await(35, java.util.concurrent.TimeUnit.SECONDS)
+                    if (failed) return false
+                } finally {
+                    try { player.stop() } catch (_: Exception) {}
+                    try { player.release() } catch (_: Exception) {}
+                }
+            }
+            return true
+        } finally { audioFiles.forEach { try { it.delete() } catch (_: Exception) {} } }
     }
+
+
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
