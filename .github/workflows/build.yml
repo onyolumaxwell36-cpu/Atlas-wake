@@ -11,6 +11,7 @@ on:
     branches:
       - main
       - feature/atlas-cinematic-voice-holographic-workspace
+      - feature/atlas-cinematic-voice-holographic-workspace
 
 jobs:
   build:
