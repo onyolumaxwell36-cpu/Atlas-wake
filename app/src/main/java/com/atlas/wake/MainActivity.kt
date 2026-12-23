@@ -43,6 +43,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var responseText: TextView
     private lateinit var orbView: AtlasOrbView
     private lateinit var suggestionContainer: LinearLayout
+    private lateinit var visualContainer: LinearLayout
+    private lateinit var atlasTitleView: TextView
+    private var visualWorkspaceOpen = false
     private var pendingSuggestions: List<String> = emptyList()
 
     private lateinit var accountStatusText: TextView
@@ -252,7 +255,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         setContentView(root)
 
-        val title = TextView(this).apply {
+        atlasTitleView = TextView(this).apply {
             text = "ATLAS"
             textSize = 27f
             setTextColor(Color.rgb(0, 255, 132))
@@ -261,7 +264,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             letterSpacing = 0.18f
         }
         root.addView(
-            title,
+            atlasTitleView,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(42)
@@ -348,6 +351,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         )
+        visualContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        root.addView(visualContainer, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
     }
 
     private fun cloudPayload(action: String) = JSONObject().put("action", action)
@@ -1015,6 +1026,65 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     // GROQ BACKEND
     // ---------------------------------------------------------
 
+    private fun showVisualResult(payload: JSONObject?) {
+        if (payload == null) return
+        val type = payload.optString("type", "cards")
+        val valid = when (type) {
+            "matrix" -> (payload.optJSONArray("rows")?.length() ?: 0) > 0
+            "table" -> (payload.optJSONArray("headers")?.length() ?: 0) > 0 && (payload.optJSONArray("rows")?.length() ?: 0) > 0
+            "chart" -> (payload.optJSONArray("labels")?.length() ?: 0) > 0 && (payload.optJSONArray("values")?.length() ?: 0) > 0
+            "diagram" -> (payload.optJSONArray("nodes")?.length() ?: 0) > 0
+            else -> (payload.optJSONArray("items")?.length() ?: 0) > 0
+        }
+        if (!valid) return
+        visualContainer.removeAllViews()
+        val closeBar = TextView(this).apply {
+            text = "‹  CLOSE DISPLAY  •  RETURN TO ATLAS"
+            textSize = 11f
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(Color.rgb(0, 245, 145))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(4, 34, 25))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.rgb(0, 150, 92))
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { closeVisualWorkspace() }
+        }
+        visualContainer.addView(closeBar, LinearLayout.LayoutParams(-1, dp(44)))
+        val renderer = AtlasVisualRenderer(this) { prompt -> handleCommand(prompt) }
+        visualContainer.addView(renderer.createView(payload, expanded = true),
+            LinearLayout.LayoutParams(-1, 0, 1f))
+        visualWorkspaceOpen = true
+        atlasTitleView.visibility = View.GONE
+        accountStatusText.visibility = View.GONE
+        responseText.visibility = View.GONE
+        suggestionContainer.visibility = View.GONE
+        orbView.visibility = View.VISIBLE
+        orbView.layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply { gravity = Gravity.END }
+        visualContainer.visibility = View.VISIBLE
+        statusText.text = "ATLAS • HOLOGRAPHIC WORKSPACE"
+    }
+
+    private fun closeVisualWorkspace() {
+        visualWorkspaceOpen = false
+        visualContainer.removeAllViews()
+        visualContainer.visibility = View.GONE
+        atlasTitleView.visibility = View.VISIBLE
+        accountStatusText.visibility = View.VISIBLE
+        responseText.visibility = View.VISIBLE
+        orbView.visibility = View.VISIBLE
+        orbView.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        )
+        suggestionContainer.visibility = if (pendingSuggestions.isNotEmpty()) View.VISIBLE else View.GONE
+        statusText.text = "ATLAS • ONLINE"
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     private fun askAtlas(message: String) {
         runOnUiThread {
             statusText.text = "ATLAS • THINKING"
@@ -1139,6 +1209,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                     reply + planText
                 } else reply
+                val visualPayload = json.optJSONObject("visual")
                 val suggestionsJson = json.optJSONArray("suggestions")
                 val suggestions = mutableListOf<String>()
                 if (suggestionsJson != null) {
@@ -1162,8 +1233,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
                 runOnUiThread {
                     showSuggestions(suggestions)
-                    speak(reply)
                     responseText.text = displayReply
+                    if (visualPayload != null) showVisualResult(visualPayload)
+                    else if (visualWorkspaceOpen) closeVisualWorkspace()
+                    speak(reply)
                 }
 
             } catch (e: Exception) {
