@@ -209,11 +209,12 @@ These describe current conditions, not a forecast.
           "SAFE ACTIONS: You may explain, draft, calculate, organize, and plan. Never claim to have executed a device action or contacted an external service unless the app confirms it. Never initiate purchases, messages, account changes, deletions, or other consequential actions without clear user confirmation. Ask before handling ambiguous high-impact actions.",
           "SELF-CHECK: Before responding, check that the answer addresses the request, follows the user's constraints, distinguishes verified facts from assumptions, and does not invent completed work. Correct obvious mistakes before sending.",
           "PLAN DISPLAY: Set displayPlan true only for a genuinely multi-step task where a visible plan helps. Use 2 to 5 short steps. Keep it false for simple questions, greetings, and completed tasks.",
+          "VISUAL WORKSPACE: When the user explicitly asks to show, display, draw, visualize, compare, chart, diagram, table, or create a checklist, return a visual object. Also return one when a visual materially improves a complex educational, research, planning, data, or programming answer. Supported types: cards, steps, checklist, metrics, timeline, comparison use items:[{title,description,value,status}]; matrix uses rows:[[strings]]; table uses headers:[strings], rows:[[strings]]; chart uses labels:[strings], values:[numbers]; diagram uses nodes:[{label,description}]. Return visual:null for ordinary conversation. Include title and concise subtitle. Never invent factual datasets; mark illustrative examples as illustrative. Keep spoken reply concise when a visual is present."
           "ANSWER DEPTH: Answer the user's actual question first. Match length to the task: simple questions get concise answers; complex, educational, technical, planning, and multi-part requests deserve thorough, well-structured explanations with context, examples, and practical steps. Explain how and why when useful. Never pad, repeat, or make answers long merely to sound impressive.",
           "CONTEXT: Treat related turns as one continuing conversation. Resolve references such as 'that', 'the second one', and 'continue' using recent history when clear. Do not ask the user to repeat information already provided. If an essential detail is unclear, ask one focused question.",
           "SUGGESTIONS: Return zero to three concise, specific next actions in the separate suggestions array. Suggest a deeper explanation, practical next step, example, or related task only when genuinely useful. Do not force suggestions onto greetings, simple answers, completed tasks, or conversations with no useful next step. Avoid generic suggestions. Each suggestion must work as a standalone spoken or tapped choice. Never include suggestions in reply; reply is the spoken answer only.",
           "HONESTY: Never claim to have opened an app, changed a phone setting, sent a message, accessed a file, or performed a device action unless the application confirms it. You do not automatically control the user's phone or apps. Admit uncertainty rather than inventing facts.",
-          "OUTPUT: Return only one valid JSON object with exactly three keys: reply (string), suggestions (array of zero to three strings), and cognition (object). cognition must contain intent (short string), goal (short string), plan (array of zero to five short strings), displayPlan (boolean), and proactiveSuggestion (string). No Markdown fences and no text outside the JSON object.",
+          "OUTPUT: Return only one valid JSON object with exactly four keys: reply (string), suggestions (array of zero to three strings), cognition (object), and visual (object or null). cognition must contain intent (short string), goal (short string), plan (array of zero to five short strings), displayPlan (boolean), and proactiveSuggestion (string). No Markdown fences and no text outside the JSON object.",
           weatherContext,
         ].join("\n"),
       },
@@ -287,10 +288,40 @@ These describe current conditions, not a forecast.
       suggestions.unshift(cognition.proactiveSuggestion);
       suggestions.splice(3);
     }
-    if (!reply) {
-      return res.status(502).json({ reply: "I received an empty response. Please try again.", suggestions: [], weatherUsed });
+    const inputVisual = structured?.visual;
+    const allowedVisualTypes = new Set(["cards", "steps", "checklist", "metrics", "timeline", "comparison", "matrix", "table", "chart", "diagram"]);
+    let visual = null;
+    if (inputVisual && typeof inputVisual === "object" && !Array.isArray(inputVisual) &&
+        allowedVisualTypes.has(inputVisual.type)) {
+      const clean = (value, max = 180) => typeof value === "string" ? value.trim().slice(0, max) : "";
+      const items = Array.isArray(inputVisual.items) ? inputVisual.items.slice(0, 8).map((item) => ({
+        title: clean(item?.title, 90), description: clean(item?.description, 220),
+        value: clean(item?.value, 60), status: clean(item?.status, 40),
+      })).filter((item) => item.title || item.description || item.value) : [];
+      const rows = Array.isArray(inputVisual.rows) ? inputVisual.rows.slice(0, 18).map((row) =>
+        Array.isArray(row) ? row.slice(0, 10).map((v) => clean(String(v ?? ""), 70)) : []) : [];
+      const headers = Array.isArray(inputVisual.headers) ? inputVisual.headers.slice(0, 8).map((v) => clean(v, 70)) : [];
+      const labels = Array.isArray(inputVisual.labels) ? inputVisual.labels.slice(0, 10).map((v) => clean(v, 30)) : [];
+      const values = Array.isArray(inputVisual.values) ? inputVisual.values.slice(0, 10).map((v) => Number.isFinite(Number(v)) ? Number(v) : 0) : [];
+      const nodes = Array.isArray(inputVisual.nodes) ? inputVisual.nodes.slice(0, 12).map((n) => ({
+        label: clean(n?.label, 70), description: clean(n?.description, 180)
+      })).filter((n) => n.label) : [];
+      const valid = inputVisual.type === "matrix" ? rows.length > 0 :
+        inputVisual.type === "table" ? headers.length > 0 && rows.length > 0 :
+        inputVisual.type === "chart" ? labels.length > 0 && values.length > 0 :
+        inputVisual.type === "diagram" ? nodes.length > 0 : items.length > 0;
+      if (valid) visual = {
+        type: inputVisual.type, title: clean(inputVisual.title, 90) || "ATLAS TASK RESULTS",
+        subtitle: clean(inputVisual.subtitle, 180), items, rows, headers, labels, values, nodes,
+        actions: Array.isArray(inputVisual.actions) ? inputVisual.actions.slice(0, 3).map((item) => ({
+          label: clean(item?.label, 48), prompt: clean(item?.prompt, 200)
+        })).filter((item) => item.prompt) : []
+      };
     }
-    return res.status(200).json({ reply, suggestions, cognition, weatherUsed });
+    if (!reply) {
+      return res.status(502).json({ reply: "I received an empty response. Please try again.", suggestions: [], cognition, visual: null, weatherUsed });
+    }
+    return res.status(200).json({ reply, suggestions, cognition, visual, weatherUsed });
   } catch (error) {
     console.error("ATLAS server error:", error.message);
 
