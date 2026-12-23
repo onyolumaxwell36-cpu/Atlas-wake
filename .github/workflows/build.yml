@@ -5,6 +5,7 @@ on:
   pull_request:
     branches:
       - main
+      - feature/atlas-cinematic-voice-holographic-workspace
       - fix/production-account-api
   push:
     branches:
